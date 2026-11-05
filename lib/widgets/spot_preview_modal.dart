@@ -2,12 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../core/theme/app_colors.dart';
 import '../models/spot_item.dart';
+import '../screens/chat/chat_screen.dart';
+import '../screens/chat/chats_list_screen.dart';
+import '../services/chat_service.dart';
 
 /// Modal flotante inferior para previsualizar la información de un puesto o artículo
 /// cuando el usuario pulsa un marcador en el mapa.
-class SpotPreviewModal extends StatelessWidget {
+class SpotPreviewModal extends StatefulWidget {
   final SpotItem spot;
   final VoidCallback? onClose;
+
+  /// Hook para pruebas unitarias: simula el ID del usuario actual
+  @visibleForTesting
+  static String? mockCurrentUserId;
 
   const SpotPreviewModal({
     super.key,
@@ -26,6 +33,126 @@ class SpotPreviewModal extends StatelessWidget {
   }
 
   @override
+  State<SpotPreviewModal> createState() => _SpotPreviewModalState();
+}
+
+class _SpotPreviewModalState extends State<SpotPreviewModal> {
+  bool _isLoadingChat = false;
+
+  String? get _currentUserId {
+    if (SpotPreviewModal.mockCurrentUserId != null) {
+      return SpotPreviewModal.mockCurrentUserId;
+    }
+    if (ChatService.isSupabaseInitialized) {
+      return ChatService.client.auth.currentUser?.id;
+    }
+    return null;
+  }
+
+  /// Evalúa si el usuario autenticado es el propietario de la publicación
+  bool get _isSpotOwner {
+    final currentUid = _currentUserId;
+    final sellerId = widget.spot.sellerId;
+    if (currentUid == null || sellerId == null || sellerId.isEmpty) return false;
+    return currentUid.toLowerCase().trim() == sellerId.toLowerCase().trim();
+  }
+
+  Future<void> _handleChatAction(Color primaryColor) async {
+    // Caso VENDEDOR (Propietario del spot): abre la bandeja de interesados de este spot
+    if (_isSpotOwner) {
+      Navigator.pop(context);
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChatsListScreen(
+            claveSpotFiltro: widget.spot.id,
+            spotTituloFiltro: widget.spot.title,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Caso COMPRADOR (Interesado):
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text('Iniciando chat para acordar entrega'),
+        backgroundColor: primaryColor,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+
+    setState(() => _isLoadingChat = true);
+
+    try {
+      final currentUid = _currentUserId ?? '00000000-0000-0000-0000-000000000000';
+      final spotId = widget.spot.id;
+      var vendedorId = widget.spot.sellerId;
+
+      // Si el spot no tenía sellerId, intentar resolverlo desde Supabase
+      if ((vendedorId == null || !ChatService.isValidUuid(vendedorId)) && ChatService.isSupabaseInitialized) {
+        try {
+          final spotData = await ChatService.obtenerDetallesSpot(spotId);
+          if (spotData != null && spotData['clave_usuario'] != null) {
+            vendedorId = spotData['clave_usuario'].toString().trim();
+          }
+        } catch (_) {}
+      }
+
+      // 1. Obtener o crear sala de chat en Supabase
+      final chatData = await ChatService.obtenerOCrearChat(
+        claveSpot: spotId,
+        claveVendedor: vendedorId ?? '',
+        claveComprador: currentUid,
+      );
+
+      final chatId = (chatData['clave_chat'] ?? chatData['id'])?.toString();
+      if (chatId == null || chatId.startsWith('fallback_')) {
+        throw Exception('No se pudo obtener un identificador UUID válido');
+      }
+
+      if (!mounted) return;
+      if (ModalRoute.of(context) is PopupRoute) {
+        Navigator.pop(context); // Cerrar bottom sheet si está en un modal
+      }
+
+      // 2. Navegar a ChatScreen con los datos completos
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            claveChat: chatId,
+            claveSpot: spotId,
+            claveVendedor: vendedorId,
+            spotItem: widget.spot,
+            spotTitulo: widget.spot.title,
+            spotPrecio: widget.spot.price,
+            spotFotoUrl: widget.spot.imageUrl,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Error al iniciar conversación desde modal: $e');
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('No se pudo abrir el chat: $e'),
+            backgroundColor: Colors.redAccent,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingChat = false);
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -37,6 +164,8 @@ class SpotPreviewModal extends StatelessWidget {
     final greenColor = isDark ? const Color(0xFF3DD598) : const Color(0xFF1B7F4B);
     final pinkColor = isDark ? const Color(0xFFFF5288) : const Color(0xFFD81B60);
     final cardBorderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+
+    final spot = widget.spot;
 
     return Container(
       decoration: BoxDecoration(
@@ -98,10 +227,10 @@ class SpotPreviewModal extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (onClose != null) ...[
+                if (widget.onClose != null) ...[
                   const SizedBox(width: 8),
                   GestureDetector(
-                    onTap: onClose,
+                    onTap: widget.onClose,
                     child: Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
@@ -198,7 +327,7 @@ class SpotPreviewModal extends StatelessWidget {
 
             // Sección condicional según SpotType
             if (spot.isLocalBusiness)
-              _buildLocalBusinessSection(context, spot, textPrimary, textSecondary, greenColor)
+              _buildLocalBusinessSection(context, spot, textPrimary, textSecondary, greenColor, primaryColor)
             else
               _buildResellerSection(context, spot, textPrimary, textSecondary, primaryColor, isDark),
           ],
@@ -249,8 +378,10 @@ class SpotPreviewModal extends StatelessWidget {
     Color textPrimary,
     Color textSecondary,
     Color greenColor,
+    Color primaryColor,
   ) {
     final address = spot.exactAddress ?? 'Dirección disponible en colonia';
+    final isOwner = _isSpotOwner;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -273,37 +404,77 @@ class SpotPreviewModal extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 16),
-        SizedBox(
-          height: 48,
-          child: ElevatedButton.icon(
-            onPressed: () {
-              final messenger = ScaffoldMessenger.of(context);
-              messenger.hideCurrentSnackBar();
-              messenger.showSnackBar(
-                SnackBar(
-                  content: Text('Abriendo ruta hacia $address'),
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    final messenger = ScaffoldMessenger.of(context);
+                    messenger.hideCurrentSnackBar();
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text('Abriendo ruta hacia $address'),
+                        behavior: SnackBarBehavior.floating,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.navigation_rounded, size: 18),
+                  label: Text(
+                    'Cómo llegar',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14.5,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: greenColor,
+                    foregroundColor: Colors.white,
+                    elevation: 1.5,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
                 ),
-              );
-            },
-            icon: const Icon(Icons.navigation_rounded, size: 18),
-            label: Text(
-              'Cómo llegar',
-              style: GoogleFonts.plusJakartaSans(
-                fontWeight: FontWeight.w700,
-                fontSize: 15,
               ),
             ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: greenColor,
-              foregroundColor: Colors.white,
-              elevation: 1.5,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SizedBox(
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: _isLoadingChat ? null : () => _handleChatAction(primaryColor),
+                  icon: _isLoadingChat
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : Icon(
+                          isOwner ? Icons.question_answer_outlined : Icons.chat_bubble_outline_rounded,
+                          size: 18,
+                        ),
+                  label: Text(
+                    isOwner ? 'Interesados' : 'Contactar',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14.5,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryColor,
+                    foregroundColor: Colors.white,
+                    elevation: 1.5,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ],
     );
@@ -319,6 +490,10 @@ class SpotPreviewModal extends StatelessWidget {
     bool isDark,
   ) {
     final points = spot.meetingPoints ?? const ['OXXO Glorieta', 'Kiosco Plaza'];
+    final isOwner = _isSpotOwner;
+
+    final buttonLabel = isOwner ? 'Ver mensajes de interesados' : 'Acordar punto de entrega';
+    final buttonIcon = isOwner ? Icons.question_answer_outlined : Icons.chat_bubble_outline_rounded;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -372,21 +547,19 @@ class SpotPreviewModal extends StatelessWidget {
         SizedBox(
           height: 48,
           child: ElevatedButton.icon(
-            onPressed: () {
-              final messenger = ScaffoldMessenger.of(context);
-              messenger.hideCurrentSnackBar();
-              messenger.showSnackBar(
-                SnackBar(
-                  content: const Text('Iniciando chat para acordar entrega'),
-                  backgroundColor: primaryColor,
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-              );
-            },
-            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+            onPressed: _isLoadingChat ? null : () => _handleChatAction(primaryColor),
+            icon: _isLoadingChat
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2,
+                    ),
+                  )
+                : Icon(buttonIcon, size: 18),
             label: Text(
-              'Acordar punto de entrega',
+              buttonLabel,
               style: GoogleFonts.plusJakartaSans(
                 fontWeight: FontWeight.w700,
                 fontSize: 15,

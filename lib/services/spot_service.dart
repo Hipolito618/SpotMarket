@@ -124,6 +124,7 @@ class SpotService {
         final row = raw;
 
         final spotId = (row['clave_spot'] ?? row['Clave_spot'] ?? row['id'] ?? '').toString();
+        final sellerId = (row['clave_usuario'] ?? row['Clave_usuario'])?.toString();
         final title = (row['titulo'] ?? row['Titulo'] ?? 'Puesto en colonia').toString();
         final price = (row['precio'] ?? row['Precio'] as num?)?.toDouble() ?? 0.0;
         final lat = (row['latitud'] ?? row['Latitud'] as num?)?.toDouble() ?? 22.1565;
@@ -213,6 +214,7 @@ class SpotService {
             isOpen: isOpen,
             hasDelivery: hasDelivery,
             deliveryCost: deliveryCost,
+            sellerId: sellerId,
           ),
         );
       }
@@ -285,6 +287,7 @@ class SpotService {
         isOpen: true,
         hasDelivery: tieneEnvio ?? false,
         deliveryCost: costoEnvio,
+        sellerId: 'usuario_local',
       );
     }
 
@@ -375,6 +378,7 @@ class SpotService {
       isOpen: true,
       hasDelivery: tieneEnvio ?? false,
       deliveryCost: costoEnvio,
+      sellerId: userId.toString(),
     );
   }
 

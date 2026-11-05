@@ -10,6 +10,7 @@ import '../../core/theme/app_colors.dart';
 import '../../models/spot_item.dart';
 import '../../services/spot_service.dart';
 import '../../widgets/spot_preview_modal.dart';
+import '../chat/chats_list_screen.dart';
 import '../profile/profile_screen.dart';
 import '../spots/add_spot_screen.dart';
 
@@ -56,6 +57,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1551782450-a2132b4ba21d?w=200&q=80',
       description: 'Enchiladas potosinas tradicionales con cecina, frijoles refritos y cueritos.',
       isOpen: true,
+      sellerId: '00000000-0000-0000-0000-000000000001',
     ),
     SpotItem(
       id: 'slp_centro_2',
@@ -69,6 +71,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?w=200&q=80',
       description: 'Prendas vintage unisex, sneakers retro y accesorios artesanales.',
       isOpen: true,
+      sellerId: '00000000-0000-0000-0000-000000000002',
     ),
     SpotItem(
       id: 'slp_centro_3',
@@ -82,6 +85,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1501443762994-82bd5dace89a?w=200&q=80',
       description: 'Nieve artesanal de garambullo, guanábana y raspados de rompope con nuez.',
       isOpen: true,
+      sellerId: '00000000-0000-0000-0000-000000000003',
     ),
     SpotItem(
       id: 'slp_centro_4',
@@ -95,6 +99,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1588702547923-7093a6c3ba33?w=200&q=80',
       description: 'Relojes antiguos, herramientas para el hogar, juguetes coleccionables y cables.',
       isOpen: true,
+      sellerId: '00000000-0000-0000-0000-000000000004',
     ),
 
     // B) ZONA COLONIA POPULAR (SLP)
@@ -110,6 +115,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1501443762994-82bd5dace89a?w=200&q=80',
       description: 'Raspados artesanales de fresa, tamarindo y durazno con leche condensada y chilitos.',
       isOpen: true,
+      sellerId: '00000000-0000-0000-0000-000000000005',
     ),
     SpotItem(
       id: 'slp_pop_2',
@@ -123,6 +129,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?w=200&q=80',
       description: 'Chamarras noventeras, jeans mom fit y playeras de bandas de rock.',
       isOpen: true,
+      sellerId: '00000000-0000-0000-0000-000000000006',
     ),
     SpotItem(
       id: 'slp_pop_3',
@@ -136,6 +143,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1551782450-a2132b4ba21d?w=200&q=80',
       description: 'Esquites con tuétano, chile del que pica y del que no pica, epazote y mayonesa con limón.',
       isOpen: true,
+      sellerId: '00000000-0000-0000-0000-000000000007',
     ),
 
     // C) ZONA UNIVERSITARIA UASLP (Niño Artillero / Manuel Nava)
@@ -151,6 +159,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1588702547923-7093a6c3ba33?w=200&q=80',
       description: 'Calculadoras científicas, reglas T, batas de laboratorio y adaptadores.',
       isOpen: true,
+      sellerId: '00000000-0000-0000-0000-000000000008',
     ),
     SpotItem(
       id: 'slp_uaslp_2',
@@ -164,6 +173,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1551782450-a2132b4ba21d?w=200&q=80',
       description: 'Gorditas de chicharrón prensado, deshebrada y tortas calientes recién hechas.',
       isOpen: true,
+      sellerId: '00000000-0000-0000-0000-000000000009',
     ),
     SpotItem(
       id: 'slp_uaslp_3',
@@ -177,6 +187,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       imageUrl: 'https://images.unsplash.com/photo-1539185441755-769473a23570?w=200&q=80',
       description: 'Libros de cálculo, física, medicina, formularios y novelas clásicas.',
       isOpen: false,
+      sellerId: '00000000-0000-0000-0000-000000000010',
     ),
   ];
 
@@ -680,6 +691,23 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                                 behavior: SnackBarBehavior.floating,
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                               ),
+                            );
+                          },
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                        ),
+                        const SizedBox(width: 8),
+                        // Botón de acceso general a la Bandeja de Chats (Inbox)
+                        IconButton(
+                          icon: Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            color: textSecondary,
+                            size: 20,
+                          ),
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const ChatsListScreen()),
                             );
                           },
                           padding: EdgeInsets.zero,
