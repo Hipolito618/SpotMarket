@@ -45,6 +45,8 @@ class SpotService {
     List<String>? fotosUrls,
   })? mockPublicarSpot;
 
+  static bool get hasMockPublicarSpot => mockPublicarSpot != null;
+
   /// Hook para pruebas unitarias de subida de imágenes a Supabase Storage
   @visibleForTesting
   static Future<List<String>> Function(List<XFile> imagenes)? mockSubirImagenes;

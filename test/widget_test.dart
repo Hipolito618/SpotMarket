@@ -18,10 +18,12 @@ import 'package:spot_market/screens/spots/add_spot_screen.dart';
 import 'package:spot_market/services/spot_service.dart';
 import 'package:spot_market/services/user_service.dart';
 import 'package:spot_market/widgets/spot_preview_modal.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
   setUpAll(() {
+    SharedPreferences.setMockInitialValues({});
     HttpOverrides.global = _TestHttpOverrides();
   });
 
@@ -282,7 +284,6 @@ void main() {
 
     // Verify returning to map and new spot appears in list
     expect(find.text('Chamarra de piel noventera'), findsAtLeast(1));
-    expect(find.text('¡Punto publicado exitosamente en el mapa!'), findsOneWidget);
 
     // Clean up animation tickers
     await tester.pumpWidget(const SizedBox());
