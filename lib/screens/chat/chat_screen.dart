@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_chat_types/flutter_chat_types.dart' as types;
+import 'package:flutter_chat_ui/flutter_chat_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
-import '../../models/chat_message.dart';
+import '../../main.dart' show supabase;
 import '../../models/spot_item.dart';
 import '../../services/chat_service.dart';
 
 /// Pantalla de conversación en tiempo real entre comprador y vendedor para spotMarket
+/// basada en 'flutter_chat_ui' y 'flutter_chat_types' conectada a Supabase
 class ChatScreen extends StatefulWidget {
   /// Identificador del spot sobre el que se conversa
   final dynamic claveSpot;
@@ -44,6 +47,14 @@ class ChatScreen extends StatefulWidget {
   @visibleForTesting
   static Future<XFile?> Function(ImageSource source)? mockPickImage;
 
+  /// Hook para pruebas unitarias de envío de mensajes
+  @visibleForTesting
+  static Future<void> Function(dynamic claveChat, String text)? mockSendMessage;
+
+  /// Hook para pruebas unitarias de stream de mensajes
+  @visibleForTesting
+  static Stream<List<Map<String, dynamic>>> Function(dynamic claveChat)? mockStreamMensajes;
+
   const ChatScreen({
     super.key,
     this.claveSpot,
@@ -64,13 +75,10 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final TextEditingController _textController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
   final ImagePicker _imagePicker = ImagePicker();
 
   dynamic _claveChat;
   bool _isLoadingChat = true;
-  bool _isSending = false;
 
   // Datos dinámicos del producto y vendedor
   String? _spotTitulo;
@@ -80,24 +88,16 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _vendedorFotoUrl;
   String _vendedorRol = 'Vendedor';
 
-  String get _currentUserId {
-    if (ChatService.isSupabaseInitialized) {
-      return ChatService.client.auth.currentUser?.id ?? '00000000-0000-0000-0000-000000000000';
-    }
-    return 'usuario_actual_local';
+  /// Usuario autenticado actual en formato 'types.User'
+  types.User get _currentUser {
+    final user = ChatService.isSupabaseInitialized ? supabase.auth.currentUser : null;
+    return types.User(id: user?.id ?? 'usuario_actual_local');
   }
 
   @override
   void initState() {
     super.initState();
     _inicializarDatos();
-  }
-
-  @override
-  void dispose() {
-    _textController.dispose();
-    _scrollController.dispose();
-    super.dispose();
   }
 
   Future<void> _inicializarDatos() async {
@@ -127,7 +127,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final chatData = await ChatService.obtenerOCrearChat(
         claveSpot: widget.claveSpot ?? widget.spotItem?.id ?? 1,
         claveVendedor: widget.claveVendedor,
-        claveComprador: _currentUserId,
+        claveComprador: _currentUser.id,
       );
 
       final chatId = (chatData['clave_chat'] ?? chatData['id'])?.toString();
@@ -146,7 +146,7 @@ class _ChatScreenState extends State<ChatScreen> {
       debugPrint('Error al inicializar sala de chat: $e');
       if (!mounted) return;
       setState(() {
-        _claveChat = null; // No asignar identificador sintético 'fallback_'
+        _claveChat = null;
         _isLoadingChat = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -202,68 +202,76 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
-      }
-    });
+  /// Stream de mensajes en tiempo real usando 'num_consecutiva' como llave primaria
+  Stream<List<Map<String, dynamic>>> _streamMensajes(dynamic claveChat) {
+    if (ChatScreen.mockStreamMensajes != null) {
+      return ChatScreen.mockStreamMensajes!(claveChat);
+    }
+    if (!ChatService.isSupabaseInitialized) {
+      return ChatService.obtenerStreamMensajes(claveChat);
+    }
+    return supabase
+        .from('mensaje')
+        .stream(primaryKey: ['num_consecutiva'])
+        .eq('clave_chat', claveChat)
+        .order('num_consecutiva', ascending: false);
   }
 
-  Future<void> _enviarTexto() async {
-    final text = _textController.text.trim();
-    if (text.isEmpty || _isSending) return;
+  /// Envío de mensajes con onSendPressed de flutter_chat_ui
+  Future<void> _handleSendPressed(types.PartialText mensaje) async {
+    final text = mensaje.text.trim();
+    if (text.isEmpty) return;
 
-    if (_claveChat == null || _claveChat!.toString().startsWith('fallback_')) {
+    final chatRoomId = widget.claveChat ?? _claveChat;
+    if (chatRoomId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('No hay una conversación activa con un identificador válido'),
           backgroundColor: Colors.redAccent,
-          behavior: SnackBarBehavior.floating,
         ),
       );
       return;
     }
 
-    _textController.clear();
-    setState(() => _isSending = true);
-
     try {
-      await ChatService.enviarMensaje(
-        claveChat: _claveChat,
-        claveEmisor: _currentUserId,
-        contenido: text,
-      );
-      _scrollToBottom();
+      if (ChatScreen.mockSendMessage != null) {
+        await ChatScreen.mockSendMessage!(chatRoomId, text);
+      } else if (ChatService.isSupabaseInitialized) {
+        // Inserta en 'mensaje' sin enviar 'num_consecutiva' (se autogenera en BD)
+        await supabase.from('mensaje').insert({
+          'clave_chat': chatRoomId,
+          'clave_emisor': _currentUser.id,
+          'contenido': mensaje.text,
+          'fecha_envio': DateTime.now().toUtc().toIso8601String(),
+        });
+      } else {
+        await ChatService.enviarMensaje(
+          claveChat: chatRoomId,
+          claveEmisor: _currentUser.id,
+          contenido: text,
+        );
+      }
     } catch (e) {
       debugPrint('Error al enviar mensaje: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('No se pudo enviar el mensaje: $e'),
+            content: Text('Error al enviar mensaje: $e'),
             backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
           ),
         );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSending = false);
       }
     }
   }
 
+  /// Selección y envío de fotos
   Future<void> _seleccionarYEnviarFoto(ImageSource source) async {
-    if (_claveChat == null || _claveChat!.toString().startsWith('fallback_')) {
+    final chatRoomId = widget.claveChat ?? _claveChat;
+    if (chatRoomId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('No hay una conversación activa con un identificador válido'),
           backgroundColor: Colors.redAccent,
-          behavior: SnackBarBehavior.floating,
         ),
       );
       return;
@@ -283,17 +291,24 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (image == null) return;
 
-      setState(() => _isSending = true);
-
       final url = await ChatService.subirAdjunto(image);
       if (url != null && url.isNotEmpty) {
-        await ChatService.enviarMensaje(
-          claveChat: _claveChat,
-          claveEmisor: _currentUserId,
-          contenido: '',
-          urlAdjunto: url,
-        );
-        _scrollToBottom();
+        if (ChatService.isSupabaseInitialized) {
+          await supabase.from('mensaje').insert({
+            'clave_chat': chatRoomId,
+            'clave_emisor': _currentUser.id,
+            'contenido': '',
+            'url_adjunto': url,
+            'fecha_envio': DateTime.now().toUtc().toIso8601String(),
+          });
+        } else {
+          await ChatService.enviarMensaje(
+            claveChat: chatRoomId,
+            claveEmisor: _currentUser.id,
+            contenido: '',
+            urlAdjunto: url,
+          );
+        }
       }
     } catch (e) {
       debugPrint('Error al adjuntar imagen en chat: $e');
@@ -302,13 +317,8 @@ class _ChatScreenState extends State<ChatScreen> {
           SnackBar(
             content: Text('Error al adjuntar foto: $e'),
             backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
           ),
         );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isSending = false);
       }
     }
   }
@@ -325,9 +335,79 @@ class _ChatScreenState extends State<ChatScreen> {
     final textSecondary = isDark ? const Color(0xFFA8A39A) : const Color(0xFF78716C);
     const orangePrimary = Color(0xFFF05A24);
 
+    // Tema DefaultChatTheme con color primario naranja (#F05A24) para los mensajes propios
+    final ChatTheme chatTheme = isDark
+        ? DarkChatTheme(
+            primaryColor: orangePrimary,
+            secondaryColor: const Color(0xFF2E2B27),
+            backgroundColor: scaffoldBg,
+            inputBackgroundColor: surfaceBg,
+            inputTextColor: textPrimary,
+            inputTextCursorColor: orangePrimary,
+            inputBorderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            sentMessageBodyTextStyle: GoogleFonts.plusJakartaSans(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            receivedMessageBodyTextStyle: GoogleFonts.plusJakartaSans(
+              color: textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            sendButtonIcon: const Icon(Icons.near_me_rounded, color: orangePrimary, size: 24),
+            attachmentButtonIcon: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.add_rounded, color: textSecondary, size: 22),
+                const SizedBox(width: 4),
+                Icon(Icons.camera_alt_outlined, color: textSecondary, size: 22),
+              ],
+            ),
+            emptyChatPlaceholderTextStyle: GoogleFonts.plusJakartaSans(
+              color: textSecondary,
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          )
+        : DefaultChatTheme(
+            primaryColor: orangePrimary,
+            secondaryColor: const Color(0xFFEFECE6),
+            backgroundColor: scaffoldBg,
+            inputBackgroundColor: surfaceBg,
+            inputTextColor: textPrimary,
+            inputTextCursorColor: orangePrimary,
+            inputBorderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            sentMessageBodyTextStyle: GoogleFonts.plusJakartaSans(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            receivedMessageBodyTextStyle: GoogleFonts.plusJakartaSans(
+              color: textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            sendButtonIcon: const Icon(Icons.near_me_rounded, color: orangePrimary, size: 24),
+            attachmentButtonIcon: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.add_rounded, color: textSecondary, size: 22),
+                const SizedBox(width: 4),
+                Icon(Icons.camera_alt_outlined, color: textSecondary, size: 22),
+              ],
+            ),
+            emptyChatPlaceholderTextStyle: GoogleFonts.plusJakartaSans(
+              color: textSecondary,
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          );
+
+    final chatRoomId = widget.claveChat ?? _claveChat;
+
     return Scaffold(
       backgroundColor: scaffoldBg,
-      resizeToAvoidBottomInset: true,
       body: SafeArea(
         child: Column(
           children: [
@@ -349,7 +429,7 @@ class _ChatScreenState extends State<ChatScreen> {
               orangePrimary: orangePrimary,
             ),
 
-            // 3. CUERPO DE CONVERSACIÓN / STREAM DE MENSAJES
+            // 3. CUERPO DE CONVERSACIÓN / STREAM DE MENSAJES CON FLUTTER_CHAT_UI
             Expanded(
               child: _isLoadingChat
                   ? const Center(
@@ -359,50 +439,57 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     )
                   : StreamBuilder<List<Map<String, dynamic>>>(
-                      stream: ChatService.obtenerStreamMensajes(_claveChat),
+                      stream: _streamMensajes(chatRoomId),
                       builder: (context, snapshot) {
                         final rawList = snapshot.data ?? [];
-                        final messages = rawList.map((m) => ChatMessage.fromMap(m)).toList();
+                        // Mapeo de cada fila a 'types.TextMessage' o 'types.ImageMessage'
+                        final messages = rawList.map((row) {
+                          final id = (row['num_consecutiva'] ?? row['clave_mensaje'] ?? UniqueKey().toString()).toString();
+                          final emisorId = (row['clave_emisor'] ?? '').toString();
+                          final author = types.User(id: emisorId);
+                          final text = (row['contenido'] ?? '').toString();
+                          final fechaStr = row['fecha_envio']?.toString();
+                          final createdAt = fechaStr != null
+                              ? (DateTime.tryParse(fechaStr)?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch)
+                              : DateTime.now().millisecondsSinceEpoch;
 
-                        if (messages.isEmpty) {
-                          return _buildEmptyState(textSecondary);
-                        }
-
-                        // Auto-scroll al final con nuevos mensajes
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (_scrollController.hasClients) {
-                            _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-                          }
-                        });
-
-                        return ListView.builder(
-                          controller: _scrollController,
-                          physics: const BouncingScrollPhysics(),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          itemCount: messages.length,
-                          itemBuilder: (context, index) {
-                            final msg = messages[index];
-                            final isMine = msg.esMio(_currentUserId);
-                            return _buildMessageBubble(
-                              message: msg,
-                              isMine: isMine,
-                              isDark: isDark,
-                              orangePrimary: orangePrimary,
+                          final urlAdjunto = row['url_adjunto']?.toString();
+                          if (text.isEmpty && urlAdjunto != null && urlAdjunto.isNotEmpty) {
+                            return types.ImageMessage(
+                              id: id,
+                              author: author,
+                              name: 'Foto',
+                              size: 0,
+                              uri: urlAdjunto,
+                              createdAt: createdAt,
                             );
-                          },
+                          }
+
+                          return types.TextMessage(
+                            id: id,
+                            author: author,
+                            text: text,
+                            createdAt: createdAt,
+                          );
+                        }).toList();
+
+                        return Chat(
+                          messages: messages,
+                          onSendPressed: _handleSendPressed,
+                          user: _currentUser,
+                          theme: chatTheme,
+                          emptyState: _buildEmptyState(textSecondary),
+                          onAttachmentPressed: () => _seleccionarYEnviarFoto(ImageSource.camera),
+                          inputOptions: const InputOptions(
+                            sendButtonVisibilityMode: SendButtonVisibilityMode.always,
+                          ),
+                          l10n: const ChatL10nEs(
+                            inputPlaceholder: 'Escribe un mensaje...',
+                            emptyChatPlaceholder: 'Inicia la conversación con el vendedor sobre este producto',
+                          ),
                         );
                       },
                     ),
-            ),
-
-            // 4. BARRA DE ENTRADA DE MENSAJES (INPUT BAR)
-            _buildInputBar(
-              isDark: isDark,
-              surfaceBg: surfaceBg,
-              borderColor: borderColor,
-              textPrimary: textPrimary,
-              textSecondary: textSecondary,
-              orangePrimary: orangePrimary,
             ),
           ],
         ),
@@ -690,260 +777,6 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  /// Renderizado de burbuja de mensaje con soporte para texto, imagen y hora
-  Widget _buildMessageBubble({
-    required ChatMessage message,
-    required bool isMine,
-    required bool isDark,
-    required Color orangePrimary,
-  }) {
-    // Configuración visual según emisor y tema
-    final bubbleBg = isMine
-        ? orangePrimary
-        : (isDark ? const Color(0xFF2E2B27) : const Color(0xFFEFECE6));
-
-    final textColor = isMine
-        ? Colors.white
-        : (isDark ? const Color(0xFFF5F5F5) : const Color(0xFF1A1A1A));
-
-    final timeColor = isDark ? const Color(0xFF8C887E) : const Color(0xFF9E9E9E);
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
-        crossAxisAlignment: isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-        children: [
-          // Burbuja principal
-          Container(
-            constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(context).size.width * 0.76,
-            ),
-            decoration: BoxDecoration(
-              color: bubbleBg,
-              borderRadius: BorderRadius.circular(18),
-            ),
-            padding: message.tieneAdjunto && message.contenido.isEmpty
-                ? const EdgeInsets.all(4)
-                : const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Imagen adjunta si existe
-                if (message.tieneAdjunto) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: Container(
-                      constraints: const BoxConstraints(
-                        maxWidth: 220,
-                        maxHeight: 220,
-                      ),
-                      color: Colors.black12,
-                      child: Image.network(
-                        message.urlAdjunto!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Icon(Icons.broken_image_rounded, color: Colors.grey),
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (message.contenido.isNotEmpty) const SizedBox(height: 8),
-                ],
-
-                // Contenido textual
-                if (message.contenido.isNotEmpty)
-                  Text(
-                    message.contenido,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14.5,
-                      fontWeight: isMine ? FontWeight.w500 : FontWeight.w400,
-                      color: textColor,
-                      height: 1.35,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 3),
-
-          // Hora de envío (ej. '12:10 PM')
-          Padding(
-            padding: EdgeInsets.only(left: isMine ? 0 : 4, right: isMine ? 4 : 0),
-            child: Text(
-              message.formatoHora,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w400,
-                color: timeColor,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Barra inferior para redactar mensajes y adjuntar fotografías
-  Widget _buildInputBar({
-    required bool isDark,
-    required Color surfaceBg,
-    required Color borderColor,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color orangePrimary,
-  }) {
-    final inputBg = isDark ? const Color(0xFF1A1917) : const Color(0xFFF8F6F2);
-    final buttonCircleBg = isDark ? const Color(0xFF2E2B27) : const Color(0xFFF2EFE9);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: surfaceBg,
-        border: Border(
-          top: BorderSide(color: borderColor, width: 1),
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Botón '+' para galería u opciones
-          _buildCircleIconButton(
-            icon: Icons.add_rounded,
-            iconSize: 22,
-            bgColor: buttonCircleBg,
-            iconColor: textSecondary,
-            onTap: () => _seleccionarYEnviarFoto(ImageSource.gallery),
-          ),
-
-          const SizedBox(width: 6),
-
-          // Botón de cámara fotográfica
-          _buildCircleIconButton(
-            icon: Icons.camera_alt_outlined,
-            iconSize: 19,
-            bgColor: buttonCircleBg,
-            iconColor: textSecondary,
-            onTap: () => _seleccionarYEnviarFoto(ImageSource.camera),
-          ),
-
-          const SizedBox(width: 8),
-
-          // Campo de texto en cápsula redondeada
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-              decoration: BoxDecoration(
-                color: inputBg,
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: borderColor, width: 1),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _textController,
-                      maxLines: 4,
-                      minLines: 1,
-                      textCapitalization: TextCapitalization.sentences,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 14,
-                        color: textPrimary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: 'Escribe un mensaje...',
-                        hintStyle: GoogleFonts.plusJakartaSans(
-                          fontSize: 13.5,
-                          color: textSecondary.withAlpha(160),
-                          fontWeight: FontWeight.w400,
-                        ),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 9),
-                      ),
-                      onSubmitted: (_) => _enviarTexto(),
-                    ),
-                  ),
-                  Icon(
-                    Icons.sentiment_satisfied_alt_outlined,
-                    color: textSecondary.withAlpha(170),
-                    size: 21,
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(width: 8),
-
-          // Botón de envío mandarina
-          GestureDetector(
-            onTap: _isSending ? null : _enviarTexto,
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: orangePrimary,
-                shape: BoxShape.circle,
-              ),
-              child: _isSending
-                  ? const Center(
-                      child: SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2,
-                        ),
-                      ),
-                    )
-                  : const Center(
-                      child: Icon(
-                        Icons.near_me_rounded,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                    ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Botón circular para acciones secundarias
-  Widget _buildCircleIconButton({
-    required IconData icon,
-    required double iconSize,
-    required Color bgColor,
-    required Color iconColor,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: bgColor,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            icon,
-            size: iconSize,
-            color: iconColor,
-          ),
         ),
       ),
     );

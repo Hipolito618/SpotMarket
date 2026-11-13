@@ -215,9 +215,9 @@ class ChatService {
 
     return client
         .from('mensaje')
-        .stream(primaryKey: ['clave_mensaje'])
+        .stream(primaryKey: ['num_consecutiva'])
         .eq('clave_chat', chatStr)
-        .order('fecha_envio', ascending: true);
+        .order('num_consecutiva', ascending: false);
   }
 
   /// Envía e inserta un mensaje de texto o foto en la tabla 'mensaje'
