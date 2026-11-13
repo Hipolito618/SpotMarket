@@ -11,6 +11,7 @@ import 'package:spot_market/screens/chat/chat_screen.dart';
 import 'package:spot_market/screens/chat/chats_list_screen.dart';
 import 'package:spot_market/screens/home/map_home_screen.dart';
 import 'package:spot_market/services/chat_service.dart';
+import 'package:spot_market/services/rating_service.dart';
 import 'package:spot_market/widgets/spot_preview_modal.dart';
 
 void main() {
@@ -25,11 +26,17 @@ void main() {
   setUp(() {
     ChatService.resetLocalData();
     ChatScreen.mockPickImage = null;
+    ChatScreen.mockCurrentUserId = null;
+    RatingService.mockSubmitRating = null;
+    RatingService.mockGetChatRating = null;
   });
 
   tearDown(() {
     ChatService.resetLocalData();
     ChatScreen.mockPickImage = null;
+    ChatScreen.mockCurrentUserId = null;
+    RatingService.mockSubmitRating = null;
+    RatingService.mockGetChatRating = null;
   });
 
   group('ChatMessage model tests', () {
@@ -278,6 +285,40 @@ void main() {
       expect(sentText, '¿Aceptas entrega personal?');
       // Campo debe haberse limpiado
       expect(find.text('¿Aceptas entrega personal?'), findsNothing);
+    });
+
+    testWidgets('ChatScreen lets the buyer submit a seller rating', (WidgetTester tester) async {
+      var submittedRating = 0;
+      ChatScreen.mockCurrentUserId = '11111111-1111-4111-8111-111111111111';
+      RatingService.mockGetChatRating = (_) async => null;
+      RatingService.mockSubmitRating = ({
+        required String chatId,
+        required int rating,
+        String? comment,
+      }) async {
+        submittedRating = rating;
+      };
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ChatScreen(
+            claveChat: '22222222-2222-4222-8222-222222222222',
+            claveVendedor: '33333333-3333-4333-8333-333333333333',
+            vendedorNombre: 'Vendedora',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Calificar vendedor'));
+      await tester.pumpAndSettle();
+      expect(find.text('Calificar vendedor'), findsOneWidget);
+
+      await tester.tap(find.text('Enviar calificación'));
+      await tester.pumpAndSettle();
+
+      expect(submittedRating, 5);
+      expect(find.text('Gracias por tu calificación.'), findsOneWidget);
     });
 
     testWidgets('ChatScreen picks and sends image attachment', (WidgetTester tester) async {

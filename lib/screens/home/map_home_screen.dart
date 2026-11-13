@@ -12,6 +12,7 @@ import '../../services/connectivity_service.dart';
 import '../../services/favorites_service.dart';
 import '../../services/pending_queue.dart';
 import '../../services/spot_repository.dart';
+import '../../services/spot_service.dart';
 import '../../widgets/spot_options_sheet.dart';
 import '../../widgets/spot_preview_modal.dart';
 import '../chat/chats_list_screen.dart';
@@ -235,9 +236,25 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       _errorCarga = false;
     });
 
+    void mostrarAviso(String mensaje) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(mensaje),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      });
+    }
+
     try {
       final spotsDb = await SpotRepository.obtenerSpotsActivos();
       if (!mounted) return;
+      if (spotsDb.isEmpty && !await SpotService.puedeUsarSupabase()) {
+        mostrarAviso('Sin conexión con Supabase. Mostrando mapa local.');
+      }
       final pendientes = PendingQueue.instance.spotsPendientes;
       final idsPendientes = pendientes.map((s) => s.id).toSet();
       setState(() {
@@ -257,16 +274,16 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       final pendientes = PendingQueue.instance.spotsPendientes;
       final idsPendientes = pendientes.map((s) => s.id).toSet();
       setState(() {
-        if (_spots.isEmpty) {
-          _spots = List.of(_pinesEjemplo);
-        }
         _spots = [
           ...pendientes,
-          ..._spots.where((s) => !idsPendientes.contains(s.id)),
+          ..._pinesEjemplo.where((s) => !idsPendientes.contains(s.id)),
         ];
         _isLoadingSpots = false;
         _errorCarga = true;
       });
+      mostrarAviso(
+        'No se pudo conectar con Supabase. Se muestra el mapa local.',
+      );
     }
   }
 

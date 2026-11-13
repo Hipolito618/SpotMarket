@@ -22,6 +22,27 @@ class SpotService {
     }
   }
 
+  /// Comprueba si hay acceso real a Supabase con timeout corto.
+  /// Si la red está caída o el servicio no responde, devuelve falso para
+  /// degradar la app a modo local sin bloquear la UI.
+  static Future<bool> puedeUsarSupabase() async {
+    if (!isSupabaseInitialized) {
+      return false;
+    }
+
+    try {
+      await client
+          .from('spot')
+          .select('clave_spot')
+          .limit(1)
+          .timeout(const Duration(seconds: 5));
+      return true;
+    } catch (_) {
+      debugPrint('Supabase no disponible: mostrando modo local / fallback.');
+      return false;
+    }
+  }
+
   /// Hook para pruebas unitarias y de widgets
   @visibleForTesting
   static Future<List<SpotItem>> Function()? mockObtenerSpots;
@@ -107,8 +128,9 @@ class SpotService {
       return await mockObtenerSpots!();
     }
 
-    if (!isSupabaseInitialized) {
-      debugPrint('Supabase no está inicializado (modo test o respaldo). Retornando lista vacía.');
+    final canUseSupabase = await puedeUsarSupabase();
+    if (!canUseSupabase) {
+      debugPrint('Supabase no disponible o no respondió; se usa el catálogo local.');
       return [];
     }
 

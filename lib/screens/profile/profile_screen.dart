@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:google_fonts/google_fonts.dart';
+
 import '../../core/theme/app_colors.dart';
+import '../../services/rating_service.dart';
 import '../../services/user_service.dart';
 import '../auth/login_screen.dart';
 import '../home/map_home_screen.dart';
@@ -25,6 +27,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // Datos dinámicos del perfil y publicaciones del usuario
   UserProfileData? _profile;
+  RatingSummary? _ratingSummary;
+  bool _ratingSummaryFailed = false;
+  List<RatingReview> _ratingReviews = [];
   List<Map<String, dynamic>> _userSpots = [];
 
   @override
@@ -42,10 +47,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     try {
       final fullData = await UserService.obtenerDatosCompletos();
+      RatingSummary? ratingSummary;
+      List<RatingReview> ratingReviews = [];
+      var ratingSummaryFailed = false;
+      try {
+        ratingReviews = await RatingService.getSellerReviews(
+          fullData.perfil.id,
+        );
+        ratingSummary = RatingSummary.fromRatings(
+          ratingReviews.map((review) => review.rating),
+        );
+      } catch (error) {
+        debugPrint('No se pudieron cargar las calificaciones: $error');
+        ratingSummaryFailed = true;
+      }
       if (!mounted) return;
 
       setState(() {
         _profile = fullData.perfil;
+        _ratingSummary = ratingSummary;
+        _ratingSummaryFailed = ratingSummaryFailed;
+        _ratingReviews = ratingReviews;
         _userSpots = fullData.spots;
         _isLoading = false;
       });
@@ -74,7 +96,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             '¿Estás seguro de que deseas salir de tu cuenta de spotMarket?',
             style: GoogleFonts.plusJakartaSans(),
           ),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -84,7 +108,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               onPressed: () => Navigator.pop(ctx, true),
               child: const Text(
                 'Cerrar sesión',
-                style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  color: Colors.redAccent,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -142,7 +169,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _formatPrice(dynamic rawPrice) {
     if (rawPrice == null) return '\$0';
     if (rawPrice is num) {
-      return rawPrice % 1 == 0 ? '\$${rawPrice.toInt()}' : '\$${rawPrice.toStringAsFixed(2)}';
+      return rawPrice % 1 == 0
+          ? '\$${rawPrice.toInt()}'
+          : '\$${rawPrice.toStringAsFixed(2)}';
     }
     final str = rawPrice.toString().trim();
     if (str.startsWith('\$')) return str;
@@ -155,11 +184,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final isDark = theme.brightness == Brightness.dark;
 
     // Paleta de colores cálida y adaptativa
-    final scaffoldBg = isDark ? AppColors.darkScaffold : const Color(0xFFF8F6F2);
+    final scaffoldBg = isDark
+        ? AppColors.darkScaffold
+        : const Color(0xFFF8F6F2);
     final cardBg = isDark ? AppColors.darkSurface : Colors.white;
-    final textPrimary = isDark ? AppColors.darkTextPrimary : const Color(0xFF1A1A1A);
-    final textSecondary = isDark ? AppColors.darkTextSecondary : const Color(0xFF757575);
-    final borderColor = isDark ? const Color(0xFF33302B) : const Color(0xFFEBE6DC);
+    final textPrimary = isDark
+        ? AppColors.darkTextPrimary
+        : const Color(0xFF1A1A1A);
+    final textSecondary = isDark
+        ? AppColors.darkTextSecondary
+        : const Color(0xFF757575);
+    final borderColor = isDark
+        ? const Color(0xFF33302B)
+        : const Color(0xFFEBE6DC);
     const primaryColor = Color(0xFFF05A24);
 
     return Scaffold(
@@ -188,278 +225,320 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               )
             : _errorMessage != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.error_outline_rounded,
-                            size: 48,
-                            color: Colors.redAccent.withAlpha(200),
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 48,
+                        color: Colors.redAccent.withAlpha(200),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        _errorMessage!,
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        onPressed: _cargarDatos,
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: const Text('Reintentar'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: primaryColor,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          const SizedBox(height: 12),
-                          Text(
-                            _errorMessage!,
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          ElevatedButton.icon(
-                            onPressed: _cargarDatos,
-                            icon: const Icon(Icons.refresh_rounded, size: 18),
-                            label: const Text('Reintentar'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: primaryColor,
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : RefreshIndicator(
+                onRefresh: _cargarDatos,
+                color: primaryColor,
+                backgroundColor: cardBg,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  child: Column(
+                    children: [
+                      // 1. CABECERA SUPERIOR
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 14,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'spotMarket',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: isDark
+                                    ? const Color(0xFF8E8E93)
+                                    : const Color(0xFF9E9E9E),
+                                letterSpacing: 0.2,
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : RefreshIndicator(
-                    onRefresh: _cargarDatos,
-                    color: primaryColor,
-                    backgroundColor: cardBg,
-                    child: SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(
-                        parent: BouncingScrollPhysics(),
-                      ),
-                      child: Column(
-                        children: [
-                          // 1. CABECERA SUPERIOR
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            Text(
+                              'My Profile',
+                              style: GoogleFonts.rubik(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                color: textPrimary,
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
-                                  'spotMarket',
+                                IconButton(
+                                  icon: Icon(
+                                    Icons.logout_rounded,
+                                    color: textSecondary,
+                                    size: 22,
+                                  ),
+                                  tooltip: 'Cerrar sesión',
+                                  onPressed: () =>
+                                      _handleSignOut(showConfirmation: true),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                ),
+                                const SizedBox(width: 12),
+                                IconButton(
+                                  icon: Icon(
+                                    Icons.settings_outlined,
+                                    color: textPrimary,
+                                    size: 24,
+                                  ),
+                                  tooltip: 'Configuración',
+                                  onPressed: () {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: const Text(
+                                          'Ajustes de cuenta spotMarket.',
+                                        ),
+                                        backgroundColor: primaryColor,
+                                        behavior: SnackBarBehavior.floating,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 8),
+
+                      // 2. TARJETA DE IDENTIDAD DEL USUARIO (AVATAR, NOMBRE, CORREO, ROL)
+                      _buildUserIdentitySection(
+                        isDark: isDark,
+                        primaryColor: primaryColor,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                      ),
+
+                      const SizedBox(height: 22),
+
+                      // 3. TARJETA DE ESTADÍSTICAS (RATING, ACTIVE SPOTS, MEMBER SINCE)
+                      _buildStatsCard(
+                        cardBg: cardBg,
+                        borderColor: borderColor,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        isDark: isDark,
+                      ),
+
+                      const SizedBox(height: 26),
+
+                      _buildReviewsSection(
+                        cardBg: cardBg,
+                        borderColor: borderColor,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        isDark: isDark,
+                      ),
+
+                      const SizedBox(height: 26),
+
+                      // 4. SECCIÓN "MY LISTINGS" (SPOTS DEL USUARIO)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'My Listings',
+                              style: GoogleFonts.rubik(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: textPrimary,
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Total de publicaciones: ${_userSpots.length}',
+                                    ),
+                                    backgroundColor: primaryColor,
+                                    behavior: SnackBarBehavior.floating,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                );
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  'See All',
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w600,
-                                    color: isDark ? const Color(0xFF8E8E93) : const Color(0xFF9E9E9E),
-                                    letterSpacing: 0.2,
+                                    color: primaryColor,
                                   ),
                                 ),
-                                Text(
-                                  'My Profile',
-                                  style: GoogleFonts.rubik(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w700,
-                                    color: textPrimary,
-                                  ),
-                                ),
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      icon: Icon(
-                                        Icons.logout_rounded,
-                                        color: textSecondary,
-                                        size: 22,
-                                      ),
-                                      tooltip: 'Cerrar sesión',
-                                      onPressed: () => _handleSignOut(showConfirmation: true),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    IconButton(
-                                      icon: Icon(
-                                        Icons.settings_outlined,
-                                        color: textPrimary,
-                                        size: 24,
-                                      ),
-                                      tooltip: 'Configuración',
-                                      onPressed: () {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(
-                                            content: const Text('Ajustes de cuenta spotMarket.'),
-                                            backgroundColor: primaryColor,
-                                            behavior: SnackBarBehavior.floating,
-                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                          ),
-                                        );
-                                      },
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-
-                          const SizedBox(height: 8),
-
-                          // 2. TARJETA DE IDENTIDAD DEL USUARIO (AVATAR, NOMBRE, CORREO, ROL)
-                          _buildUserIdentitySection(
-                            isDark: isDark,
-                            primaryColor: primaryColor,
-                            textPrimary: textPrimary,
-                            textSecondary: textSecondary,
-                          ),
-
-                          const SizedBox(height: 22),
-
-                          // 3. TARJETA DE ESTADÍSTICAS (RATING, ACTIVE SPOTS, MEMBER SINCE)
-                          _buildStatsCard(
-                            cardBg: cardBg,
-                            borderColor: borderColor,
-                            textPrimary: textPrimary,
-                            textSecondary: textSecondary,
-                            isDark: isDark,
-                          ),
-
-                          const SizedBox(height: 26),
-
-                          // 4. SECCIÓN "MY LISTINGS" (SPOTS DEL USUARIO)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'My Listings',
-                                  style: GoogleFonts.rubik(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w700,
-                                    color: textPrimary,
-                                  ),
-                                ),
-                                InkWell(
-                                  onTap: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text('Total de publicaciones: ${_userSpots.length}'),
-                                        backgroundColor: primaryColor,
-                                        behavior: SnackBarBehavior.floating,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                      ),
-                                    );
-                                  },
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                                    child: Text(
-                                      'See All',
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: primaryColor,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          const SizedBox(height: 12),
-
-                          // Carrusel horizontal o Empty State
-                          _buildListingsSection(
-                            cardBg: cardBg,
-                            borderColor: borderColor,
-                            textPrimary: textPrimary,
-                            textSecondary: textSecondary,
-                            isDark: isDark,
-                            primaryColor: primaryColor,
-                          ),
-
-                          const SizedBox(height: 26),
-
-                          // 5. MENÚ DE CONFIGURACIÓN Y ACCIONES DE CUENTA
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            child: Column(
-                              children: [
-                                _buildSettingsTile(
-                                  icon: Icons.person_outline,
-                                  title: 'Edit Profile',
-                                  cardBg: cardBg,
-                                  borderColor: borderColor,
-                                  textPrimary: textPrimary,
-                                  isDark: isDark,
-                                  onTap: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: const Text('Editar información de perfil.'),
-                                        backgroundColor: primaryColor,
-                                        behavior: SnackBarBehavior.floating,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                      ),
-                                    );
-                                  },
-                                ),
-                                const SizedBox(height: 10),
-                                _buildSettingsTile(
-                                  icon: Icons.storefront_outlined,
-                                  title: 'Upgrade to Business (Local)',
-                                  cardBg: cardBg,
-                                  borderColor: borderColor,
-                                  textPrimary: textPrimary,
-                                  isDark: isDark,
-                                  onTap: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: const Text('Solicitud para registrarse como negocio local enviada.'),
-                                        backgroundColor: const Color(0xFF1B7F4B),
-                                        behavior: SnackBarBehavior.floating,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                      ),
-                                    );
-                                  },
-                                ),
-                                const SizedBox(height: 10),
-                                _buildSettingsTile(
-                                  icon: Icons.verified_user_outlined,
-                                  title: 'Community Rules',
-                                  cardBg: cardBg,
-                                  borderColor: borderColor,
-                                  textPrimary: textPrimary,
-                                  isDark: isDark,
-                                  onTap: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: const Text('Reglas de convivencia de colonia y bazar spotMarket.'),
-                                        backgroundColor: primaryColor,
-                                        behavior: SnackBarBehavior.floating,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                      ),
-                                    );
-                                  },
-                                ),
-                                const SizedBox(height: 10),
-                                _buildSettingsTile(
-                                  icon: Icons.logout_rounded,
-                                  title: 'Cerrar sesión',
-                                  cardBg: cardBg,
-                                  borderColor: borderColor,
-                                  textPrimary: Colors.redAccent,
-                                  iconColor: Colors.redAccent,
-                                  isDark: isDark,
-                                  onTap: () => _handleSignOut(showConfirmation: true),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          const SizedBox(height: 30),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
+
+                      const SizedBox(height: 12),
+
+                      // Carrusel horizontal o Empty State
+                      _buildListingsSection(
+                        cardBg: cardBg,
+                        borderColor: borderColor,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        isDark: isDark,
+                        primaryColor: primaryColor,
+                      ),
+
+                      const SizedBox(height: 26),
+
+                      // 5. MENÚ DE CONFIGURACIÓN Y ACCIONES DE CUENTA
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Column(
+                          children: [
+                            _buildSettingsTile(
+                              icon: Icons.person_outline,
+                              title: 'Edit Profile',
+                              cardBg: cardBg,
+                              borderColor: borderColor,
+                              textPrimary: textPrimary,
+                              isDark: isDark,
+                              onTap: () {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                      'Editar información de perfil.',
+                                    ),
+                                    backgroundColor: primaryColor,
+                                    behavior: SnackBarBehavior.floating,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 10),
+                            _buildSettingsTile(
+                              icon: Icons.storefront_outlined,
+                              title: 'Upgrade to Business (Local)',
+                              cardBg: cardBg,
+                              borderColor: borderColor,
+                              textPrimary: textPrimary,
+                              isDark: isDark,
+                              onTap: () {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                      'Solicitud para registrarse como negocio local enviada.',
+                                    ),
+                                    backgroundColor: const Color(0xFF1B7F4B),
+                                    behavior: SnackBarBehavior.floating,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 10),
+                            _buildSettingsTile(
+                              icon: Icons.verified_user_outlined,
+                              title: 'Community Rules',
+                              cardBg: cardBg,
+                              borderColor: borderColor,
+                              textPrimary: textPrimary,
+                              isDark: isDark,
+                              onTap: () {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: const Text(
+                                      'Reglas de convivencia de colonia y bazar spotMarket.',
+                                    ),
+                                    backgroundColor: primaryColor,
+                                    behavior: SnackBarBehavior.floating,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 10),
+                            _buildSettingsTile(
+                              icon: Icons.logout_rounded,
+                              title: 'Cerrar sesión',
+                              cardBg: cardBg,
+                              borderColor: borderColor,
+                              textPrimary: Colors.redAccent,
+                              iconColor: Colors.redAccent,
+                              isDark: isDark,
+                              onTap: () =>
+                                  _handleSignOut(showConfirmation: true),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 30),
+                    ],
                   ),
+                ),
+              ),
       ),
 
       // 6. BARRA DE NAVEGACIÓN INFERIOR
@@ -517,7 +596,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           fit: BoxFit.cover,
                           width: 90,
                           height: 90,
-                          errorBuilder: (context, error, stackTrace) => _buildInitialsContainer(initials, primaryColor, isDark),
+                          errorBuilder: (context, error, stackTrace) =>
+                              _buildInitialsContainer(
+                                initials,
+                                primaryColor,
+                                isDark,
+                              ),
                         )
                       : _buildInitialsContainer(initials, primaryColor, isDark),
                 ),
@@ -533,7 +617,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         content: const Text('Actualizar foto de perfil.'),
                         backgroundColor: primaryColor,
                         behavior: SnackBarBehavior.floating,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
                     );
                   },
@@ -600,7 +686,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   /// Contenedor de iniciales para el avatar
-  Widget _buildInitialsContainer(String initials, Color primaryColor, bool isDark) {
+  Widget _buildInitialsContainer(
+    String initials,
+    Color primaryColor,
+    bool isDark,
+  ) {
     return Container(
       width: 90,
       height: 90,
@@ -630,7 +720,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       bgColor = isDark ? const Color(0xFF331626) : const Color(0xFFFCE4EC);
       borderColor = isDark ? const Color(0xFF6B1D48) : const Color(0xFFF8BBD0);
       textColor = isDark ? const Color(0xFFF48FB1) : const Color(0xFFD81B60);
-    } else if (roleLower.contains('local') || roleLower.contains('comercio') || roleLower.contains('negocio')) {
+    } else if (roleLower.contains('local') ||
+        roleLower.contains('comercio') ||
+        roleLower.contains('negocio')) {
       bgColor = isDark ? const Color(0xFF143021) : const Color(0xFFE8F5E9);
       borderColor = isDark ? const Color(0xFF1B5E20) : const Color(0xFFC8E6C9);
       textColor = isDark ? const Color(0xFF81C784) : const Color(0xFF1B7F4B);
@@ -659,6 +751,128 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Widget _buildReviewsSection({
+    required Color cardBg,
+    required Color borderColor,
+    required Color textPrimary,
+    required Color textSecondary,
+    required bool isDark,
+  }) {
+    final mutedColor = isDark
+        ? AppColors.darkTextSecondary
+        : const Color(0xFF9E9E9E);
+    final starColor = isDark
+        ? const Color(0xFFFFC107)
+        : const Color(0xFFF0A500);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Calificaciones recibidas',
+            style: GoogleFonts.rubik(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: textPrimary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (_ratingSummaryFailed)
+            Text(
+              'No se pudieron cargar las calificaciones.',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                color: textSecondary,
+              ),
+            )
+          else if (_ratingReviews.isEmpty)
+            Text(
+              'Aún no tienes calificaciones.',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                color: textSecondary,
+              ),
+            )
+          else
+            ..._ratingReviews.map((review) {
+              final date = review.date?.toLocal();
+              final dateLabel = date == null
+                  ? ''
+                  : '${date.day.toString().padLeft(2, '0')}/'
+                        '${date.month.toString().padLeft(2, '0')}/'
+                        '${date.year}';
+
+              return Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: cardBg,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: borderColor),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        RatingBarIndicator(
+                          rating: review.rating.toDouble(),
+                          itemCount: 5,
+                          itemSize: 17,
+                          itemBuilder: (_, _) =>
+                              Icon(Icons.star, color: starColor),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${review.rating}/5',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: textPrimary,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (dateLabel.isNotEmpty)
+                          Text(
+                            dateLabel,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 11,
+                              color: mutedColor,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${review.buyerName} · ${review.spotTitle}',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      review.comment?.trim().isNotEmpty == true
+                          ? review.comment!
+                          : 'Sin comentario',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        color: textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
   /// Tarjeta con las 3 métricas principales: Rating, Active Spots y Member Since
   Widget _buildStatsCard({
     required Color cardBg,
@@ -667,10 +881,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required Color textSecondary,
     required bool isDark,
   }) {
-    final ratingValue = _profile?.reputacion ?? 5.0;
-    final ratingText = ratingValue.toStringAsFixed(1);
-    final activeCount = _userSpots.where((s) => (s['activo'] ?? s['Activo']) == true).length;
-    final memberYear = _profile != null ? _profile!.fechaRegistro.year.toString() : '2026';
+    final ratingValue = _ratingSummary?.average ?? 0;
+    final ratingText = _ratingSummary == null || _ratingSummary!.count == 0
+        ? _ratingSummaryFailed
+              ? 'No disponible'
+              : '—'
+        : ratingValue.toStringAsFixed(1);
+    final activeCount = _userSpots
+        .where((s) => (s['activo'] ?? s['Activo']) == true)
+        .length;
+    final memberYear = _profile != null
+        ? _profile!.fechaRegistro.year.toString()
+        : '2026';
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20),
@@ -723,6 +945,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   'Rating',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: textSecondary,
+                  ),
+                ),
+                Text(
+                  _ratingSummaryFailed
+                      ? 'No disponible'
+                      : _ratingSummary == null || _ratingSummary!.count == 0
+                      ? 'Sin reseñas'
+                      : '${_ratingSummary!.count} reseñas',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
                     fontWeight: FontWeight.w500,
                     color: textSecondary,
                   ),
@@ -818,7 +1052,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   /// Solicita confirmación y elimina la publicación. Devuelve `true` si se eliminó.
   Future<bool> _confirmarEliminacion(Map<String, dynamic> spot) async {
-    final titulo = (spot['Titulo'] ?? spot['titulo'] ?? 'esta publicación').toString();
+    final titulo = (spot['Titulo'] ?? spot['titulo'] ?? 'esta publicación')
+        .toString();
 
     final confirmar = await showDialog<bool>(
       context: context,
@@ -841,7 +1076,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text(
               'Eliminar',
-              style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                color: Colors.redAccent,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
         ],
@@ -850,8 +1088,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (confirmar != true || !mounted) return false;
 
     final id = _spotId(spot).toString();
-    final restantes =
-    _userSpots.where((s) => _spotId(s).toString() != id).toList();
+    final restantes = _userSpots
+        .where((s) => _spotId(s).toString() != id)
+        .toList();
     final error = await UserService.eliminarSpot(_spotId(spot), restantes);
     if (error != null) {
       if (mounted) _mostrarMensaje(error);
@@ -864,7 +1103,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void _quitarDeLista(Map<String, dynamic> spot) {
     final id = _spotId(spot).toString();
     setState(() {
-      _userSpots = _userSpots.where((s) => _spotId(s).toString() != id).toList();
+      _userSpots = _userSpots
+          .where((s) => _spotId(s).toString() != id)
+          .toList();
     });
     _mostrarMensaje('Publicación eliminada.');
   }
@@ -941,7 +1182,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
+                ),
               ),
             ),
           ],
@@ -987,16 +1231,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      const Icon(Icons.delete_outline_rounded, color: Colors.white),
+                      const Icon(
+                        Icons.delete_outline_rounded,
+                        color: Colors.white,
+                      ),
                     ],
                   ),
                 ),
                 confirmDismiss: (_) => _confirmarEliminacion(spot),
                 onDismissed: (_) => _quitarDeLista(spot),
                 child: _buildListingTile(
-                  title: (spot['Titulo'] ?? spot['titulo'] ?? 'Publicación').toString(),
+                  title: (spot['Titulo'] ?? spot['titulo'] ?? 'Publicación')
+                      .toString(),
                   price: _formatPrice(spot['Precio'] ?? spot['precio']),
-                  imageUrl: _getSpotCoverPhoto(spot['foto_spot'] ?? spot['Foto_spot']),
+                  imageUrl: _getSpotCoverPhoto(
+                    spot['foto_spot'] ?? spot['Foto_spot'],
+                  ),
                   activo: (spot['activo'] ?? spot['Activo']) == true,
                   cardBg: cardBg,
                   borderColor: borderColor,
@@ -1053,10 +1303,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               height: 72,
               child: (imageUrl != null && imageUrl.isNotEmpty)
                   ? Image.network(
-                imageUrl,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => placeholder,
-              )
+                      imageUrl,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) => placeholder,
+                    )
                   : placeholder,
             ),
           ),
@@ -1134,11 +1384,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           child: Row(
             children: [
-              Icon(
-                icon,
-                color: iconColor ?? textPrimary,
-                size: 22,
-              ),
+              Icon(icon, color: iconColor ?? textPrimary, size: 22),
               const SizedBox(width: 14),
               Expanded(
                 child: Text(
@@ -1152,7 +1398,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               Icon(
                 Icons.chevron_right_rounded,
-                color: isDark ? const Color(0xFF8E8E93) : const Color(0xFF9E9E9E),
+                color: isDark
+                    ? const Color(0xFF8E8E93)
+                    : const Color(0xFF9E9E9E),
                 size: 22,
               ),
             ],
@@ -1173,9 +1421,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Container(
       decoration: BoxDecoration(
         color: cardBg,
-        border: Border(
-          top: BorderSide(color: borderColor, width: 1),
-        ),
+        border: Border(top: BorderSide(color: borderColor, width: 1)),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(isDark ? 50 : 15),
@@ -1221,10 +1467,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   setState(() => _currentNavIndex = 1);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: const Text('Búsqueda de productos y puestos en colonia.'),
+                      content: const Text(
+                        'Búsqueda de productos y puestos en colonia.',
+                      ),
                       backgroundColor: primaryColor,
                       behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   );
                 },
@@ -1274,10 +1524,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   setState(() => _currentNavIndex = 3);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: const Text('No tienes notificaciones pendientes.'),
+                      content: const Text(
+                        'No tienes notificaciones pendientes.',
+                      ),
                       backgroundColor: primaryColor,
                       behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   );
                 },

@@ -3,9 +3,12 @@ import 'package:flutter_chat_types/flutter_chat_types.dart' as types;
 import 'package:flutter_chat_ui/flutter_chat_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:flutter_rating_bar/flutter_rating_bar.dart';
+
 import '../../main.dart' show supabase;
 import '../../models/spot_item.dart';
 import '../../services/chat_service.dart';
+import '../../services/rating_service.dart';
 
 /// Pantalla de conversación en tiempo real entre comprador y vendedor para spotMarket
 /// basada en 'flutter_chat_ui' y 'flutter_chat_types' conectada a Supabase
@@ -53,7 +56,11 @@ class ChatScreen extends StatefulWidget {
 
   /// Hook para pruebas unitarias de stream de mensajes
   @visibleForTesting
-  static Stream<List<Map<String, dynamic>>> Function(dynamic claveChat)? mockStreamMensajes;
+  static Stream<List<Map<String, dynamic>>> Function(dynamic claveChat)?
+  mockStreamMensajes;
+
+  @visibleForTesting
+  static String? mockCurrentUserId;
 
   const ChatScreen({
     super.key,
@@ -79,6 +86,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   dynamic _claveChat;
   bool _isLoadingChat = true;
+  bool _isSubmittingRating = false;
 
   // Datos dinámicos del producto y vendedor
   String? _spotTitulo;
@@ -90,8 +98,185 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Usuario autenticado actual en formato 'types.User'
   types.User get _currentUser {
-    final user = ChatService.isSupabaseInitialized ? supabase.auth.currentUser : null;
+    if (ChatScreen.mockCurrentUserId != null) {
+      return types.User(id: ChatScreen.mockCurrentUserId!);
+    }
+    final user = ChatService.isSupabaseInitialized
+        ? supabase.auth.currentUser
+        : null;
     return types.User(id: user?.id ?? 'usuario_actual_local');
+  }
+
+  bool get _canRateSeller {
+    final sellerId = widget.claveVendedor?.toString().trim();
+    final chatId = (widget.claveChat ?? _claveChat)?.toString().trim();
+    return ChatService.isValidUuid(_currentUser.id) &&
+        ChatService.isValidUuid(sellerId) &&
+        ChatService.isValidUuid(chatId) &&
+        sellerId!.toLowerCase() != _currentUser.id.toLowerCase();
+  }
+
+  Future<void> _rateSeller() async {
+    setState(() => _isSubmittingRating = true);
+    final chatId = (widget.claveChat ?? _claveChat).toString();
+    try {
+      final existing = await RatingService.getChatRating(chatId);
+      if (!mounted) return;
+
+      var rating = 5.0;
+      var comment = '';
+      var submitting = false;
+      final submitted = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (sheetContext) => StatefulBuilder(
+          builder: (context, setSheetState) {
+            final isDark = Theme.of(context).brightness == Brightness.dark;
+            final textColor = Theme.of(context).colorScheme.onSurface;
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  24,
+                  24,
+                  24,
+                  24 + MediaQuery.viewInsetsOf(context).bottom,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      existing == null
+                          ? 'Calificar vendedor'
+                          : 'Ya calificaste esta conversación',
+                      style: GoogleFonts.plusJakartaSans(
+                        color: textColor,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (existing == null) ...[
+                      RatingBar.builder(
+                        initialRating: rating,
+                        minRating: 1,
+                        allowHalfRating: false,
+                        itemCount: 5,
+                        itemSize: 38,
+                        itemPadding: const EdgeInsets.symmetric(horizontal: 4),
+                        itemBuilder: (_, _) => const Icon(
+                          Icons.star_rounded,
+                          color: Color(0xFFFFB300),
+                        ),
+                        onRatingUpdate: (value) => rating = value,
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        maxLength: 1000,
+                        maxLines: 3,
+                        onChanged: (value) => comment = value,
+                        decoration: const InputDecoration(
+                          labelText: 'Comentario (opcional)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: submitting
+                              ? null
+                              : () async {
+                                  setSheetState(() => submitting = true);
+                                  try {
+                                    await RatingService.submitRating(
+                                      chatId: chatId,
+                                      rating: rating.round(),
+                                      comment: comment,
+                                    );
+                                    if (sheetContext.mounted) {
+                                      Navigator.pop(sheetContext, true);
+                                    }
+                                  } catch (error) {
+                                    if (!sheetContext.mounted) return;
+                                    setSheetState(() => submitting = false);
+                                    ScaffoldMessenger.of(sheetContext)
+                                      ..hideCurrentSnackBar()
+                                      ..showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'No se pudo guardar la calificación: $error',
+                                          ),
+                                          backgroundColor: Colors.redAccent,
+                                        ),
+                                      );
+                                  }
+                                },
+                          child: submitting
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('Enviar calificación'),
+                        ),
+                      ),
+                    ] else ...[
+                      RatingBarIndicator(
+                        rating: (existing['puntuacion'] as num).toDouble(),
+                        itemCount: 5,
+                        itemSize: 30,
+                        itemBuilder: (_, _) => const Icon(
+                          Icons.star_rounded,
+                          color: Color(0xFFFFB300),
+                        ),
+                      ),
+                      if ((existing['comentario'] as String?)?.isNotEmpty ==
+                          true) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          existing['comentario'] as String,
+                          style: TextStyle(color: textColor),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      Text(
+                        'Solo se permite una calificación por conversación.',
+                        style: TextStyle(
+                          color: isDark ? Colors.white70 : Colors.black54,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+      if (submitted == true && mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('Gracias por tu calificación.')),
+          );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo consultar la calificación: $error'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmittingRating = false);
+    }
   }
 
   @override
@@ -168,7 +353,8 @@ class _ChatScreenState extends State<ChatScreen> {
         setState(() {
           _spotTitulo = spotData['titulo']?.toString() ?? _spotTitulo;
           if (spotData['precio'] != null) {
-            _spotPrecio = double.tryParse(spotData['precio'].toString()) ?? _spotPrecio;
+            _spotPrecio =
+                double.tryParse(spotData['precio'].toString()) ?? _spotPrecio;
           }
           final fotos = spotData['foto_spot'] as List<dynamic>?;
           if (fotos != null && fotos.isNotEmpty) {
@@ -191,8 +377,10 @@ class _ChatScreenState extends State<ChatScreen> {
       final usuarioData = await ChatService.obtenerDetallesUsuario(vendedorId);
       if (usuarioData != null && mounted) {
         setState(() {
-          _vendedorNombre = usuarioData['nombre_usuario']?.toString() ?? _vendedorNombre;
-          _vendedorFotoUrl = usuarioData['foto_perfil']?.toString() ?? _vendedorFotoUrl;
+          _vendedorNombre =
+              usuarioData['nombre_usuario']?.toString() ?? _vendedorNombre;
+          _vendedorFotoUrl =
+              usuarioData['foto_perfil']?.toString() ?? _vendedorFotoUrl;
           final rolMap = usuarioData['rol'];
           if (rolMap is Map && rolMap['nombre_rol'] != null) {
             _vendedorRol = rolMap['nombre_rol'].toString();
@@ -226,7 +414,9 @@ class _ChatScreenState extends State<ChatScreen> {
     if (chatRoomId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('No hay una conversación activa con un identificador válido'),
+          content: Text(
+            'No hay una conversación activa con un identificador válido',
+          ),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -270,7 +460,9 @@ class _ChatScreenState extends State<ChatScreen> {
     if (chatRoomId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('No hay una conversación activa con un identificador válido'),
+          content: Text(
+            'No hay una conversación activa con un identificador válido',
+          ),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -328,11 +520,21 @@ class _ChatScreenState extends State<ChatScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     // Paleta de diseño spotMarket según especificaciones
-    final scaffoldBg = isDark ? const Color(0xFF141311) : const Color(0xFFF8F6F2);
-    final surfaceBg = isDark ? const Color(0xFF23211E) : const Color(0xFFFFFFFF);
-    final borderColor = isDark ? const Color(0xFF33302B) : const Color(0xFFEFECE6);
-    final textPrimary = isDark ? const Color(0xFFF5F5F5) : const Color(0xFF1A1A1A);
-    final textSecondary = isDark ? const Color(0xFFA8A39A) : const Color(0xFF78716C);
+    final scaffoldBg = isDark
+        ? const Color(0xFF141311)
+        : const Color(0xFFF8F6F2);
+    final surfaceBg = isDark
+        ? const Color(0xFF23211E)
+        : const Color(0xFFFFFFFF);
+    final borderColor = isDark
+        ? const Color(0xFF33302B)
+        : const Color(0xFFEFECE6);
+    final textPrimary = isDark
+        ? const Color(0xFFF5F5F5)
+        : const Color(0xFF1A1A1A);
+    final textSecondary = isDark
+        ? const Color(0xFFA8A39A)
+        : const Color(0xFF78716C);
     const orangePrimary = Color(0xFFF05A24);
 
     // Tema DefaultChatTheme con color primario naranja (#F05A24) para los mensajes propios
@@ -344,7 +546,9 @@ class _ChatScreenState extends State<ChatScreen> {
             inputBackgroundColor: surfaceBg,
             inputTextColor: textPrimary,
             inputTextCursorColor: orangePrimary,
-            inputBorderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            inputBorderRadius: const BorderRadius.vertical(
+              top: Radius.circular(20),
+            ),
             sentMessageBodyTextStyle: GoogleFonts.plusJakartaSans(
               color: Colors.white,
               fontSize: 15,
@@ -355,7 +559,11 @@ class _ChatScreenState extends State<ChatScreen> {
               fontSize: 15,
               fontWeight: FontWeight.w500,
             ),
-            sendButtonIcon: const Icon(Icons.near_me_rounded, color: orangePrimary, size: 24),
+            sendButtonIcon: const Icon(
+              Icons.near_me_rounded,
+              color: orangePrimary,
+              size: 24,
+            ),
             attachmentButtonIcon: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -377,7 +585,9 @@ class _ChatScreenState extends State<ChatScreen> {
             inputBackgroundColor: surfaceBg,
             inputTextColor: textPrimary,
             inputTextCursorColor: orangePrimary,
-            inputBorderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            inputBorderRadius: const BorderRadius.vertical(
+              top: Radius.circular(20),
+            ),
             sentMessageBodyTextStyle: GoogleFonts.plusJakartaSans(
               color: Colors.white,
               fontSize: 15,
@@ -388,7 +598,11 @@ class _ChatScreenState extends State<ChatScreen> {
               fontSize: 15,
               fontWeight: FontWeight.w500,
             ),
-            sendButtonIcon: const Icon(Icons.near_me_rounded, color: orangePrimary, size: 24),
+            sendButtonIcon: const Icon(
+              Icons.near_me_rounded,
+              color: orangePrimary,
+              size: 24,
+            ),
             attachmentButtonIcon: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -444,17 +658,26 @@ class _ChatScreenState extends State<ChatScreen> {
                         final rawList = snapshot.data ?? [];
                         // Mapeo de cada fila a 'types.TextMessage' o 'types.ImageMessage'
                         final messages = rawList.map((row) {
-                          final id = (row['num_consecutiva'] ?? row['clave_mensaje'] ?? UniqueKey().toString()).toString();
-                          final emisorId = (row['clave_emisor'] ?? '').toString();
+                          final id =
+                              (row['num_consecutiva'] ??
+                                      row['clave_mensaje'] ??
+                                      UniqueKey().toString())
+                                  .toString();
+                          final emisorId = (row['clave_emisor'] ?? '')
+                              .toString();
                           final author = types.User(id: emisorId);
                           final text = (row['contenido'] ?? '').toString();
                           final fechaStr = row['fecha_envio']?.toString();
                           final createdAt = fechaStr != null
-                              ? (DateTime.tryParse(fechaStr)?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch)
+                              ? (DateTime.tryParse(fechaStr)
+                                        ?.millisecondsSinceEpoch ??
+                                    DateTime.now().millisecondsSinceEpoch)
                               : DateTime.now().millisecondsSinceEpoch;
 
                           final urlAdjunto = row['url_adjunto']?.toString();
-                          if (text.isEmpty && urlAdjunto != null && urlAdjunto.isNotEmpty) {
+                          if (text.isEmpty &&
+                              urlAdjunto != null &&
+                              urlAdjunto.isNotEmpty) {
                             return types.ImageMessage(
                               id: id,
                               author: author,
@@ -479,9 +702,11 @@ class _ChatScreenState extends State<ChatScreen> {
                           user: _currentUser,
                           theme: chatTheme,
                           emptyState: _buildEmptyState(textSecondary),
-                          onAttachmentPressed: () => _seleccionarYEnviarFoto(ImageSource.camera),
+                          onAttachmentPressed: () =>
+                              _seleccionarYEnviarFoto(ImageSource.camera),
                           inputOptions: const InputOptions(
-                            sendButtonVisibilityMode: SendButtonVisibilityMode.always,
+                            sendButtonVisibilityMode:
+                                SendButtonVisibilityMode.always,
                           ),
                           l10n: const ChatL10nEs(
                             inputPlaceholder: 'Escribe un mensaje...',
@@ -509,9 +734,7 @@ class _ChatScreenState extends State<ChatScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
         color: surfaceBg,
-        border: Border(
-          bottom: BorderSide(color: borderColor, width: 1),
-        ),
+        border: Border(bottom: BorderSide(color: borderColor, width: 1)),
       ),
       child: Row(
         children: [
@@ -534,13 +757,21 @@ class _ChatScreenState extends State<ChatScreen> {
             children: [
               CircleAvatar(
                 radius: 19,
-                backgroundColor: isDark ? const Color(0xFF33302B) : const Color(0xFFEDE9E3),
-                backgroundImage: (_vendedorFotoUrl != null && _vendedorFotoUrl!.startsWith('http'))
+                backgroundColor: isDark
+                    ? const Color(0xFF33302B)
+                    : const Color(0xFFEDE9E3),
+                backgroundImage:
+                    (_vendedorFotoUrl != null &&
+                        _vendedorFotoUrl!.startsWith('http'))
                     ? NetworkImage(_vendedorFotoUrl!)
                     : null,
-                child: (_vendedorFotoUrl == null || !_vendedorFotoUrl!.startsWith('http'))
+                child:
+                    (_vendedorFotoUrl == null ||
+                        !_vendedorFotoUrl!.startsWith('http'))
                     ? Text(
-                        _vendedorNombre.isNotEmpty ? _vendedorNombre[0].toUpperCase() : 'V',
+                        _vendedorNombre.isNotEmpty
+                            ? _vendedorNombre[0].toUpperCase()
+                            : 'V',
                         style: GoogleFonts.plusJakartaSans(
                           fontWeight: FontWeight.w700,
                           fontSize: 15,
@@ -558,10 +789,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   decoration: BoxDecoration(
                     color: const Color(0xFF22C55E),
                     shape: BoxShape.circle,
-                    border: Border.all(
-                      color: surfaceBg,
-                      width: 1.8,
-                    ),
+                    border: Border.all(color: surfaceBg, width: 1.8),
                   ),
                 ),
               ),
@@ -600,6 +828,18 @@ class _ChatScreenState extends State<ChatScreen> {
               ],
             ),
           ),
+
+          if (_canRateSeller)
+            IconButton(
+              tooltip: 'Calificar vendedor',
+              onPressed: _isSubmittingRating ? null : _rateSeller,
+              icon: const Icon(
+                Icons.star_rate_rounded,
+                color: Color(0xFFFFB300),
+                size: 22,
+              ),
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            ),
 
           // Acciones: Búsqueda y opciones
           IconButton(
@@ -670,7 +910,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: Container(
                     width: 48,
                     height: 48,
-                    color: isDark ? const Color(0xFF2E2B27) : const Color(0xFFEFECE6),
+                    color: isDark
+                        ? const Color(0xFF2E2B27)
+                        : const Color(0xFFEFECE6),
                     child: (_spotFotoUrl != null && _spotFotoUrl!.isNotEmpty)
                         ? Image.network(
                             _spotFotoUrl!,
@@ -722,9 +964,14 @@ class _ChatScreenState extends State<ChatScreen> {
 
                 // Chip de estado ("Activo")
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E3A2B) : const Color(0xFFE8F5E9),
+                    color: isDark
+                        ? const Color(0xFF1E3A2B)
+                        : const Color(0xFFE8F5E9),
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Text(
@@ -732,7 +979,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
-                      color: isDark ? const Color(0xFF4ADE80) : const Color(0xFF2E7D32),
+                      color: isDark
+                          ? const Color(0xFF4ADE80)
+                          : const Color(0xFF2E7D32),
                     ),
                   ),
                 ),
