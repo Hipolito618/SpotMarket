@@ -100,7 +100,7 @@ void main() {
 
     // Verify floating "+ Vender" button
     expect(find.text('Vender'), findsOneWidget);
-    expect(find.byIcon(Icons.add_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.add_rounded), findsAtLeastNWidgets(1));
 
     // Verify floating GPS recenter button and tap without crash
     expect(find.byIcon(Icons.my_location_rounded), findsOneWidget);
@@ -973,17 +973,17 @@ void main() {
 
         // 5. Settings ListTiles
         expect(find.text('Edit Profile'), findsOneWidget);
-        expect(find.text('Upgrade to Business (Local)'), findsOneWidget);
-        expect(find.text('Community Rules'), findsOneWidget);
+        expect(find.text('Poner un puesto'), findsOneWidget);
+        expect(find.text('Community Rules'), findsNothing);
         expect(find.byIcon(Icons.person_outline), findsOneWidget);
         expect(find.byIcon(Icons.storefront_outlined), findsOneWidget);
-        expect(find.byIcon(Icons.verified_user_outlined), findsOneWidget);
+        expect(find.byIcon(Icons.verified_user_outlined), findsNothing);
 
         // 6. Bottom Navigation Bar
         expect(find.byIcon(Icons.map_outlined), findsOneWidget);
         expect(find.byIcon(Icons.search_rounded), findsOneWidget);
         expect(find.byIcon(Icons.add_rounded), findsOneWidget);
-        expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
+        expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
         expect(find.byIcon(Icons.person_rounded), findsOneWidget);
       },
     );

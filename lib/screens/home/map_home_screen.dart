@@ -9,10 +9,13 @@ import '../../core/controllers/theme_controller.dart';
 import '../../core/theme/app_colors.dart';
 import '../../models/spot_item.dart';
 import '../../services/connectivity_service.dart';
+import '../../services/chat_service.dart';
 import '../../services/favorites_service.dart';
 import '../../services/pending_queue.dart';
 import '../../services/spot_repository.dart';
 import '../../services/spot_service.dart';
+import '../../widgets/app_bottom_nav_bar.dart';
+import '../../widgets/filtrar_spots_bottom_sheet.dart';
 import '../../widgets/spot_options_sheet.dart';
 import '../../widgets/spot_preview_modal.dart';
 import '../chat/chats_list_screen.dart';
@@ -41,6 +44,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
   bool _hasGpsLocation = false;
 
   MarketCategory _selectedCategory = MarketCategory.todos;
+  FiltroSpotTipo? _filtroActivo;
   SpotItem? _selectedSpot;
   double _currentSheetSize = 0.18;
 
@@ -522,22 +526,60 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
   }
 
   List<SpotItem> get _filteredSpots {
-    List<SpotItem> list;
+    List<SpotItem> list = List.of(_spots);
+
+    // 1. Filtrado avanzado por tipo de spot seleccionado en el modal
+    if (_filtroActivo != null) {
+      switch (_filtroActivo!) {
+        case FiltroSpotTipo.reventas:
+          list = list.where((s) {
+            final cat = s.category.toLowerCase();
+            return !s.isLocalBusiness ||
+                s.type == SpotType.reseller ||
+                s.categoryId == 3 ||
+                cat.contains('reventa') ||
+                cat.contains('segunda');
+          }).toList();
+          break;
+        case FiltroSpotTipo.puestosDeComida:
+          list = list.where((s) {
+            final cat = s.category.toLowerCase();
+            final isComida = s.categoryId == 1 ||
+                cat.contains('comida') ||
+                cat.contains('antojito') ||
+                cat.contains('alimento') ||
+                cat.contains('local') ||
+                (!cat.contains('bazar') && s.categoryId != 2);
+            return s.isLocalBusiness && isComida;
+          }).toList();
+          break;
+        case FiltroSpotTipo.bazares:
+          list = list.where((s) {
+            final cat = s.category.toLowerCase();
+            final title = s.title.toLowerCase();
+            return s.categoryId == 2 ||
+                cat.contains('bazar') ||
+                title.contains('bazar');
+          }).toList();
+          break;
+      }
+    }
+
+    // 2. Filtrado horizontal por chips de categoría
     switch (_selectedCategory) {
       case MarketCategory.todos:
-        list = List.of(_spots);
         break;
       case MarketCategory.antojitos:
-        list = _spots.where((s) => s.category.toLowerCase().contains('antojitos') || s.type == SpotType.localBusiness).toList();
+        list = list.where((s) => s.category.toLowerCase().contains('antojitos') || s.type == SpotType.localBusiness).toList();
         break;
       case MarketCategory.bazar:
-        list = _spots.where((s) => s.category.toLowerCase().contains('bazar') || s.category.toLowerCase().contains('segunda') || s.type == SpotType.reseller).toList();
+        list = list.where((s) => s.category.toLowerCase().contains('bazar') || s.category.toLowerCase().contains('segunda') || s.type == SpotType.reseller).toList();
         break;
       case MarketCategory.abiertoAhora:
-        list = _spots.where((s) => s.isOpen).toList();
+        list = list.where((s) => s.isOpen).toList();
         break;
       case MarketCategory.favoritos:
-        list = _spots.where((s) => FavoritesService.instance.esFavorito(s.id)).toList();
+        list = list.where((s) => FavoritesService.instance.esFavorito(s.id)).toList();
         break;
     }
 
@@ -789,20 +831,50 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                           ),
                         ),
                         IconButton(
-                          icon: Icon(
-                            Icons.tune_rounded,
-                            color: textSecondary,
-                            size: 20,
-                          ),
-                          onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: const Text('Filtros avanzados de colonia (SLP) próximamente.'),
-                                backgroundColor: primaryColor,
-                                behavior: SnackBarBehavior.floating,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          icon: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(
+                                Icons.tune_rounded,
+                                color: _filtroActivo != null
+                                    ? primaryColor
+                                    : textSecondary,
+                                size: 20,
                               ),
+                              if (_filtroActivo != null)
+                                Positioned(
+                                  right: -2,
+                                  top: -2,
+                                  child: Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: BoxDecoration(
+                                      color: primaryColor,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          tooltip: 'Filtrar spots',
+                          onPressed: () async {
+                            final respuesta =
+                                await FiltrarSpotsBottomSheet.show(
+                              context,
+                              filtroActual: _filtroActivo,
                             );
+                            if (!mounted || respuesta == null) return;
+
+                            if (respuesta.verTodos) {
+                              setState(() {
+                                _filtroActivo = null;
+                              });
+                              await _cargarSpotsDesdeSupabase();
+                            } else {
+                              setState(() {
+                                _filtroActivo = respuesta.filtro;
+                              });
+                            }
                           },
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
@@ -819,7 +891,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                             Navigator.push(
                               context,
                               MaterialPageRoute(builder: (_) => const ChatsListScreen()),
-                            );
+                            ).then((_) => ChatService.recargarContador());
                           },
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
@@ -1190,6 +1262,23 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
             ),
           ),
         ],
+      ),
+      bottomNavigationBar: AppBottomNavBar(
+        currentIndex: 0,
+        onSpotAdded: (result) async {
+          if (result is SpotItem) {
+            setState(() {
+              _spots.removeWhere((s) => s.id == result.id);
+              _spots.insert(0, result);
+              _selectedSpot = result;
+            });
+
+            if (result.position != null) {
+              _mapController.move(result.position!, 16.5);
+            }
+          }
+          await _cargarSpotsDesdeSupabase();
+        },
       ),
     );
   }

@@ -81,12 +81,39 @@ class _SpotPreviewModalState extends State<SpotPreviewModal> {
             spotTituloFiltro: widget.spot.title,
           ),
         ),
+      ).then((_) => ChatService.recargarContador());
+      return;
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+
+    // Validación de sesión activa:
+    var currentUid = _currentUserId;
+    if (!ChatService.isSupabaseInitialized && currentUid == null) {
+      currentUid = '00000000-0000-0000-0000-000000000000';
+    }
+
+    if (currentUid == null || currentUid.isEmpty) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Inicia sesión para acordar un punto de entrega'),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
       );
       return;
     }
 
+    final spotId = widget.spot.id;
+    var vendedorId = widget.spot.sellerId;
+
+    // Validación de que no sea el mismo vendedor
+    if (vendedorId != null && currentUid.toLowerCase().trim() == vendedorId.toLowerCase().trim()) {
+      return;
+    }
+
     // Caso COMPRADOR (Interesado):
-    final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
@@ -100,11 +127,6 @@ class _SpotPreviewModalState extends State<SpotPreviewModal> {
     setState(() => _isLoadingChat = true);
 
     try {
-      final currentUid =
-          _currentUserId ?? '00000000-0000-0000-0000-000000000000';
-      final spotId = widget.spot.id;
-      var vendedorId = widget.spot.sellerId;
-
       // Si el spot no tenía sellerId, intentar resolverlo desde Supabase
       if ((vendedorId == null || !ChatService.isValidUuid(vendedorId)) &&
           ChatService.isSupabaseInitialized) {
@@ -116,15 +138,38 @@ class _SpotPreviewModalState extends State<SpotPreviewModal> {
         } catch (_) {}
       }
 
-      // 1. Obtener o crear sala de chat en Supabase
-      final chatData = await ChatService.obtenerOCrearChat(
-        claveSpot: spotId,
-        claveVendedor: vendedorId ?? '',
-        claveComprador: currentUid,
-      );
+      String? chatId;
+      if (ChatService.isSupabaseInitialized && vendedorId != null && ChatService.isValidUuid(vendedorId)) {
+        // Verificar si ya existe una conversación previa entre comprador y vendedor para este spot
+        final chatExistente = await ChatService.client
+            .from('chat')
+            .select('clave_chat')
+            .eq('clave_spot', spotId)
+            .eq('clave_comprador', currentUid)
+            .eq('clave_vendedor', vendedorId)
+            .maybeSingle();
 
-      final chatId = (chatData['clave_chat'] ?? chatData['id'])?.toString();
-      if (chatId == null || chatId.startsWith('fallback_')) {
+        if (chatExistente != null && chatExistente['clave_chat'] != null) {
+          chatId = chatExistente['clave_chat'].toString();
+        } else {
+          final nuevoChat = await ChatService.client.from('chat').insert({
+            'clave_spot': spotId,
+            'clave_comprador': currentUid,
+            'clave_vendedor': vendedorId,
+          }).select('clave_chat').single();
+          chatId = nuevoChat['clave_chat']?.toString();
+        }
+      } else {
+        final chatData = await ChatService.obtenerOCrearChat(
+          claveSpot: spotId,
+          claveVendedor: vendedorId ?? '',
+          claveComprador: currentUid,
+        );
+        chatId = (chatData['clave_chat'] ?? chatData['id'])?.toString();
+      }
+
+      final resolvedChatId = chatId;
+      if (resolvedChatId == null || resolvedChatId.startsWith('fallback_')) {
         throw Exception('No se pudo obtener un identificador UUID válido');
       }
 
@@ -138,7 +183,7 @@ class _SpotPreviewModalState extends State<SpotPreviewModal> {
         context,
         MaterialPageRoute(
           builder: (_) => ChatScreen(
-            claveChat: chatId,
+            claveChat: resolvedChatId,
             claveSpot: spotId,
             claveVendedor: vendedorId,
             spotItem: widget.spot,
@@ -147,7 +192,7 @@ class _SpotPreviewModalState extends State<SpotPreviewModal> {
             spotFotoUrl: widget.spot.imageUrl,
           ),
         ),
-      );
+      ).then((_) => ChatService.recargarContador());
     } catch (e) {
       debugPrint('Error al iniciar conversación desde modal: $e');
       if (mounted) {

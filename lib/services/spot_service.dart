@@ -94,11 +94,13 @@ class SpotService {
       final img = imagenes[i];
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final extension = img.name.contains('.') ? img.name.split('.').last.toLowerCase() : 'jpg';
-      final fileName = '$userId/${timestamp}_$i.$extension';
+      final fileName = i == 0
+          ? 'productos/${userId}_$timestamp.$extension'
+          : 'productos/${userId}_${timestamp}_$i.$extension';
 
       try {
         final bytes = await img.readAsBytes();
-        await client.storage.from('spots-media').uploadBinary(
+        await client.storage.from('locales').uploadBinary(
           fileName,
           bytes,
           fileOptions: FileOptions(
@@ -106,11 +108,11 @@ class SpotService {
             upsert: true,
           ),
         );
-        final publicUrl = client.storage.from('spots-media').getPublicUrl(fileName);
+        final publicUrl = client.storage.from('locales').getPublicUrl(fileName);
         urls.add(publicUrl);
       } catch (e) {
-        debugPrint('Nota al subir imagen a Supabase Storage: $e');
-        // Si el bucket aún no existe o falla la subida en desarrollo, usa la ruta local o imagen representativa
+        debugPrint('Nota al subir imagen a Supabase Storage (bucket locales): $e');
+        // Si el bucket aún no responde o falla la subida en desarrollo, usa la ruta local o imagen representativa
         if (img.path.startsWith('http')) {
           urls.add(img.path);
         } else {
@@ -158,64 +160,79 @@ class SpotService {
         // Extraer categoría
         final categoriaData = _extractRelation(row['categoria'] ?? row['Categoria']);
         final categoriaNombre = (categoriaData?['nombre'] ?? categoriaData?['Nombre'] ?? '').toString();
+        final claveCatRaw = row['clave_categoria'] ?? row['Clave_categoria'];
+        int? categoryId = claveCatRaw is int ? claveCatRaw : int.tryParse(claveCatRaw?.toString() ?? '');
 
         // Extraer especializaciones según el tipo
         final comidaData = _extractRelation(row['comida'] ?? row['Comida']);
         final bazarData = _extractRelation(row['bazar'] ?? row['Bazar']);
         final reventaData = _extractRelation(row['reventa'] ?? row['Reventa']);
 
-        SpotType spotType = SpotType.localBusiness;
-        String category = categoriaNombre.isNotEmpty ? categoriaNombre : 'Comercio Local';
+        if (categoryId == null) {
+          if (comidaData != null) {
+            categoryId = 1;
+          } else if (bazarData != null) {
+            categoryId = 2;
+          } else if (reventaData != null) {
+            categoryId = 3;
+          }
+        }
+
+        final esLocalBool = (row['es_local'] ?? row['Es_local']) == true;
+        SpotType spotType = esLocalBool ? SpotType.localBusiness : SpotType.reseller;
+        String category = categoriaNombre.isNotEmpty ? categoriaNombre : (esLocalBool ? 'Comercio Local' : 'Segunda mano');
         String? exactAddress;
         List<String>? meetingPoints;
         bool hasDelivery = false;
         String? deliveryCost;
         String? description = (row['descripcion'] ?? row['Descripcion'])?.toString();
 
-        if (comidaData != null) {
+        if (comidaData != null || categoryId == 1) {
           spotType = SpotType.localBusiness;
           if (categoriaNombre.isEmpty) category = 'Antojitos';
-          exactAddress = (comidaData['direccion_exacta'] ?? comidaData['Direccion_exacta'])?.toString();
-          hasDelivery = (comidaData['tiene_envio'] ?? comidaData['Tiene_envio'] ?? false) == true;
-          deliveryCost = (comidaData['costo_envio'] ?? comidaData['Costo_envio'])?.toString();
-        } else if (bazarData != null) {
+          exactAddress = (comidaData?['direccion_exacta'] ?? comidaData?['Direccion_exacta'])?.toString();
+          hasDelivery = (comidaData?['tiene_envio'] ?? comidaData?['Tiene_envio'] ?? false) == true;
+          deliveryCost = (comidaData?['costo_envio'] ?? comidaData?['Costo_envio'])?.toString();
+        } else if (bazarData != null || categoryId == 2) {
           spotType = SpotType.localBusiness;
           if (categoriaNombre.isEmpty) category = 'Bazar';
-          exactAddress = (bazarData['direccion_exacta'] ?? bazarData['Direccion_exacta'])?.toString();
-          final horario = (bazarData['horario'] ?? bazarData['Horario'])?.toString();
+          exactAddress = (bazarData?['direccion_exacta'] ?? bazarData?['Direccion_exacta'])?.toString();
+          final horario = (bazarData?['horario'] ?? bazarData?['Horario'])?.toString();
           if (horario != null && horario.isNotEmpty) {
             description = description != null ? '$description\nHorario: $horario' : 'Horario: $horario';
           }
-        } else if (reventaData != null) {
+        } else if (reventaData != null || categoryId == 3) {
           spotType = SpotType.reseller;
           if (categoriaNombre.isEmpty) category = 'Segunda mano';
-          final zona = (reventaData['zona_referencia'] ?? reventaData['Zona_referencia'])?.toString();
+          final zona = (reventaData?['zona_referencia'] ?? reventaData?['Zona_referencia'])?.toString();
           if (zona != null && zona.isNotEmpty) {
             meetingPoints = zona.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
           }
         } else {
-          if (category.toLowerCase().contains('reventa') || category.toLowerCase().contains('segunda')) {
+          if (!esLocalBool && (category.toLowerCase().contains('reventa') || category.toLowerCase().contains('segunda'))) {
             spotType = SpotType.reseller;
           }
         }
 
-        // Extraer fotos asociadas
-        String? imageUrl;
-        final fotosRaw = row['foto_spot'] ?? row['Foto_spot'];
-        if (fotosRaw is List && fotosRaw.isNotEmpty) {
-          for (final f in fotosRaw) {
-            if (f is Map) {
-              final esPortada = (f['es_portada'] ?? f['Es_portada']) == true;
-              if (esPortada) {
-                imageUrl = (f['url_foto'] ?? f['Url_foto'])?.toString();
-                break;
+        // Extraer fotos asociadas: priorizar foto_url directa de la tabla 'spot'
+        String? imageUrl = (row['foto_url'] ?? row['Foto_url'])?.toString();
+        if (imageUrl == null || imageUrl.isEmpty) {
+          final fotosRaw = row['foto_spot'] ?? row['Foto_spot'];
+          if (fotosRaw is List && fotosRaw.isNotEmpty) {
+            for (final f in fotosRaw) {
+              if (f is Map) {
+                final esPortada = (f['es_portada'] ?? f['Es_portada']) == true;
+                if (esPortada) {
+                  imageUrl = (f['url_foto'] ?? f['Url_foto'])?.toString();
+                  break;
+                }
               }
             }
-          }
-          if (imageUrl == null) {
-            final first = fotosRaw.first;
-            if (first is Map) {
-              imageUrl = (first['url_foto'] ?? first['Url_foto'])?.toString();
+            if (imageUrl == null) {
+              final first = fotosRaw.first;
+              if (first is Map) {
+                imageUrl = (first['url_foto'] ?? first['Url_foto'])?.toString();
+              }
             }
           }
         }
@@ -239,6 +256,7 @@ class SpotService {
             hasDelivery: hasDelivery,
             deliveryCost: deliveryCost,
             sellerId: sellerId,
+            categoryId: categoryId,
           ),
         );
       }
@@ -325,8 +343,12 @@ class SpotService {
     // Resolver Clave_categoria
     final claveCategoria = await _obtenerClaveCategoria(categoriaNombre ?? tipo);
 
-    // Paso 1: Insertar en la tabla base 'spot' (excluye 'descripcion' que no existe en el schema de Supabase)
-    final spotInsertData = {
+    // Paso 1: Insertar en la tabla base 'spot' (con es_local = false y foto_url obligatoria)
+    final String? principalFotoUrl = (fotosUrls != null && fotosUrls.isNotEmpty)
+        ? fotosUrls.first
+        : null;
+
+    final spotInsertData = <String, dynamic>{
       'clave_categoria': claveCategoria,
       'clave_usuario': userId,
       'titulo': titulo,
@@ -334,6 +356,8 @@ class SpotService {
       'latitud': latitud,
       'longitud': longitud,
       'activo': true,
+      'es_local': false,
+      'foto_url': principalFotoUrl,
     };
 
     final spotResponse = await client

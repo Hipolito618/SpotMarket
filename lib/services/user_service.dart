@@ -156,7 +156,7 @@ class UserService {
     try {
       final response = await client
           .from('spot')
-          .select('*, foto_spot(*)')
+          .select('*, foto_url, foto_spot(*)')
           .eq('clave_usuario', currentUser.id)
           .order('fecha_publicacion', ascending: false);
 
@@ -248,7 +248,7 @@ class UserService {
       ) async {
     final response = await client
         .from('spot')
-        .select('*, foto_spot(*)')
+        .select('*, foto_url, foto_spot(*)')
         .eq('clave_usuario', usuarioId)
         .order('fecha_publicacion', ascending: false);
 
@@ -311,6 +311,8 @@ class UserService {
       'Titulo': 'Taco Food Stand',
       'Precio': 6,
       'Activo': true,
+      'es_local': false,
+      'foto_url': 'https://images.unsplash.com/photo-1551782450-a2132b4ba21d?w=300&q=80',
       'Fecha_publicacion': '2026-02-01T10:00:00Z',
       'foto_spot': [
         {
@@ -330,6 +332,8 @@ class UserService {
       'Titulo': 'Vintage Jacket',
       'Precio': 45,
       'Activo': true,
+      'es_local': false,
+      'foto_url': 'https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?w=300&q=80',
       'Fecha_publicacion': '2026-02-02T10:00:00Z',
       'foto_spot': [
         {
@@ -349,6 +353,8 @@ class UserService {
       'Titulo': 'Camera Rental',
       'Precio': '25/d',
       'Activo': true,
+      'es_local': false,
+      'foto_url': 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=300&q=80',
       'Fecha_publicacion': '2026-02-03T10:00:00Z',
       'foto_spot': [
         {

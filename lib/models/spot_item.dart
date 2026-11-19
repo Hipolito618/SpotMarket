@@ -26,6 +26,7 @@ class SpotItem {
   final bool hasDelivery;
   final String? deliveryCost;
   final String? sellerId;
+  final int? categoryId;
 
   const SpotItem({
     required this.id,
@@ -43,6 +44,7 @@ class SpotItem {
     this.hasDelivery = false,
     this.deliveryCost,
     this.sellerId,
+    this.categoryId,
   });
 
   /// Precio con formato estándar en pesos mexicanos
@@ -70,6 +72,7 @@ class SpotItem {
     bool? hasDelivery,
     String? deliveryCost,
     String? sellerId,
+    int? categoryId,
   }) {
     return SpotItem(
       id: id ?? this.id,
@@ -87,6 +90,7 @@ class SpotItem {
       hasDelivery: hasDelivery ?? this.hasDelivery,
       deliveryCost: deliveryCost ?? this.deliveryCost,
       sellerId: sellerId ?? this.sellerId,
+      categoryId: categoryId ?? this.categoryId,
     );
   }
 
@@ -108,6 +112,7 @@ class SpotItem {
       'isOpen': isOpen,
       'hasDelivery': hasDelivery,
       'deliveryCost': deliveryCost,
+      'categoryId': categoryId,
     };
   }
 
@@ -135,6 +140,7 @@ class SpotItem {
       isOpen: map['isOpen'] as bool? ?? true,
       hasDelivery: map['hasDelivery'] as bool? ?? false,
       deliveryCost: map['deliveryCost'] as String?,
+      categoryId: map['categoryId'] as int?,
     );
   }
 }

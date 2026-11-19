@@ -1,16 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/controllers/business_mode_controller.dart';
 import '../../core/theme/app_colors.dart';
+import '../../services/local_cache.dart';
+import '../../services/local_service.dart';
 import '../../services/rating_service.dart';
+import '../../services/spot_service.dart';
 import '../../services/user_service.dart';
 import '../auth/login_screen.dart';
-import '../home/map_home_screen.dart';
+import '../business/local_form_screen.dart';
 import '../spots/add_spot_screen.dart';
+import 'editar_perfil_screen.dart';
+import '../../widgets/app_bottom_nav_bar.dart';
 
 /// Pantalla de perfil de usuario ('ProfileScreen') para spotMarket conectada a Supabase
 class ProfileScreen extends StatefulWidget {
+  /// Hook para pruebas unitarias de selección de foto de perfil
+  @visibleForTesting
+  static Future<XFile?> Function(ImageSource source)? mockPickProfileImage;
+
   const ProfileScreen({super.key});
 
   @override
@@ -18,11 +30,9 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  // Índice del elemento activo en la barra inferior (Perfil = 4)
-  int _currentNavIndex = 4;
-
   // Estados de carga y error para la consulta de Supabase
   bool _isLoading = true;
+  bool _isUploadingProfilePhoto = false;
   String? _errorMessage;
 
   // Datos dinámicos del perfil y publicaciones del usuario
@@ -31,6 +41,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _ratingSummaryFailed = false;
   List<RatingReview> _ratingReviews = [];
   List<Map<String, dynamic>> _userSpots = [];
+  Map<String, dynamic>? _localPuesto;
 
   @override
   void initState() {
@@ -61,6 +72,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
         debugPrint('No se pudieron cargar las calificaciones: $error');
         ratingSummaryFailed = true;
       }
+
+      Map<String, dynamic>? localPuesto;
+      try {
+        localPuesto = await LocalService.obtenerLocalUsuario(fullData.perfil.id);
+        if (localPuesto != null) {
+          BusinessModeController.instance.setPuestoActivo(localPuesto);
+        }
+      } catch (error) {
+        debugPrint('Nota al consultar local del usuario: $error');
+      }
+
       if (!mounted) return;
 
       setState(() {
@@ -69,6 +91,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _ratingSummaryFailed = ratingSummaryFailed;
         _ratingReviews = ratingReviews;
         _userSpots = fullData.spots;
+        _localPuesto = localPuesto;
         _isLoading = false;
       });
     } catch (e) {
@@ -79,6 +102,118 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _errorMessage = 'No se pudo cargar la información del perfil.';
         _isLoading = false;
       });
+    }
+  }
+
+  /// Permite seleccionar, subir al bucket 'locales' y actualizar la foto de perfil del usuario en Supabase
+  Future<void> _cambiarFotoPerfil() async {
+    if (_isUploadingProfilePhoto) return;
+
+    try {
+      XFile? image;
+      if (ProfileScreen.mockPickProfileImage != null) {
+        image = await ProfileScreen.mockPickProfileImage!(ImageSource.gallery);
+      } else {
+        image = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          imageQuality: 80,
+        );
+      }
+
+      if (image == null || !mounted) return;
+
+      setState(() {
+        _isUploadingProfilePhoto = true;
+      });
+
+      String publicUrl;
+      final currentUser = SpotService.isSupabaseInitialized
+          ? Supabase.instance.client.auth.currentUser
+          : null;
+
+      if (SpotService.isSupabaseInitialized && currentUser != null) {
+        final timestamp = DateTime.now().millisecondsSinceEpoch;
+        final extension = image.name.contains('.')
+            ? image.name.split('.').last.toLowerCase()
+            : 'jpg';
+        final fileName = 'perfiles/${currentUser.id}_$timestamp.$extension';
+
+        final bytes = await image.readAsBytes();
+        await Supabase.instance.client.storage.from('locales').uploadBinary(
+          fileName,
+          bytes,
+          fileOptions: FileOptions(
+            contentType: 'image/$extension',
+            upsert: true,
+          ),
+        );
+
+        publicUrl = Supabase.instance.client.storage
+            .from('locales')
+            .getPublicUrl(fileName);
+
+        await Supabase.instance.client
+            .from('usuario')
+            .update({'foto_perfil': publicUrl})
+            .eq('clave_usuario', currentUser.id);
+      } else {
+        // En modo pruebas o sin conexión a Supabase
+        publicUrl = image.path;
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        if (_profile != null) {
+          _profile = UserProfileData(
+            id: _profile!.id,
+            nombre: _profile!.nombre,
+            correo: _profile!.correo,
+            fotoPerfil: publicUrl,
+            rolNombre: _profile!.rolNombre,
+            reputacion: _profile!.reputacion,
+            fechaRegistro: _profile!.fechaRegistro,
+          );
+        }
+        _isUploadingProfilePhoto = false;
+      });
+
+      if (_profile != null) {
+        try {
+          await LocalCache.guardarPerfil({
+            'id': _profile!.id,
+            'nombre': _profile!.nombre,
+            'correo': _profile!.correo,
+            'fotoPerfil': publicUrl,
+            'rolNombre': _profile!.rolNombre,
+            'reputacion': _profile!.reputacion,
+            'fechaRegistro': _profile!.fechaRegistro.toIso8601String(),
+          });
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('¡Foto de perfil actualizada exitosamente!'),
+          backgroundColor: Color(0xFF1B7F4B),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      debugPrint('Error al cambiar foto de perfil: $e');
+      if (!mounted) return;
+      setState(() {
+        _isUploadingProfilePhoto = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo actualizar la foto de perfil: $e'),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
@@ -143,9 +278,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return (parts[0].substring(0, 1) + parts[1].substring(0, 1)).toUpperCase();
   }
 
-  /// Extrae la URL de foto de portada desde la lista de fotos del spot
-  String? _getSpotCoverPhoto(dynamic fotosRaw) {
-    if (fotosRaw == null || fotosRaw is! List || fotosRaw.isEmpty) return null;
+  /// Extrae la URL de foto de portada desde la lista de fotos del spot o la columna directa foto_url
+  String? _getSpotCoverPhoto(dynamic fotosRaw, [dynamic spotFotoUrl]) {
+    final direct = spotFotoUrl?.toString();
+    if (direct != null && direct.isNotEmpty && direct.startsWith('http')) {
+      return direct;
+    }
+
+    if (fotosRaw == null || fotosRaw is! List || fotosRaw.isEmpty) {
+      if (direct != null && direct.isNotEmpty) return direct;
+      return null;
+    }
 
     // 1. Buscar aquella con es_portada == true
     for (final f in fotosRaw) {
@@ -162,7 +305,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (url != null && url.isNotEmpty) return url;
     }
 
-    return null;
+    return direct;
   }
 
   /// Formatea el precio del spot amigablemente
@@ -294,7 +437,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                             ),
                             Text(
-                              'My Profile',
+                              BusinessModeController.instance.esModoPuesto
+                                  ? 'Perfil de Puesto'
+                                  : 'My Profile',
                               style: GoogleFonts.rubik(
                                 fontSize: 19,
                                 fontWeight: FontWeight.w700,
@@ -324,21 +469,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     size: 24,
                                   ),
                                   tooltip: 'Configuración',
-                                  onPressed: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: const Text(
-                                          'Ajustes de cuenta spotMarket.',
-                                        ),
-                                        backgroundColor: primaryColor,
-                                        behavior: SnackBarBehavior.floating,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
+                                  onPressed: () async {
+                                    final actualizado =
+                                        await Navigator.push<bool>(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => EditarPerfilScreen(
+                                          perfilInicial: _profile,
                                         ),
                                       ),
                                     );
+                                    if (actualizado == true && mounted) {
+                                      await _cargarDatos();
+                                    }
                                   },
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(),
@@ -349,15 +492,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
 
-                      const SizedBox(height: 8),
+                      if (BusinessModeController.instance.esModoPuesto) ...[
+                        _buildBusinessProfileBody(
+                          puesto: _localPuesto ??
+                              BusinessModeController.instance.puestoActivo ??
+                              {},
+                          cardBg: cardBg,
+                          borderColor: borderColor,
+                          textPrimary: textPrimary,
+                          textSecondary: textSecondary,
+                          primaryColor: primaryColor,
+                          isDark: isDark,
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 8),
 
-                      // 2. TARJETA DE IDENTIDAD DEL USUARIO (AVATAR, NOMBRE, CORREO, ROL)
-                      _buildUserIdentitySection(
-                        isDark: isDark,
-                        primaryColor: primaryColor,
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                      ),
+                        // 2. TARJETA DE IDENTIDAD DEL USUARIO (AVATAR, NOMBRE, CORREO, ROL)
+                        _buildUserIdentitySection(
+                          isDark: isDark,
+                          primaryColor: primaryColor,
+                          textPrimary: textPrimary,
+                          textSecondary: textSecondary,
+                        ),
 
                       const SizedBox(height: 22),
 
@@ -457,67 +613,70 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               borderColor: borderColor,
                               textPrimary: textPrimary,
                               isDark: isDark,
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: const Text(
-                                      'Editar información de perfil.',
-                                    ),
-                                    backgroundColor: primaryColor,
-                                    behavior: SnackBarBehavior.floating,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
+                              onTap: () async {
+                                final actualizado =
+                                    await Navigator.push<bool>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => EditarPerfilScreen(
+                                      perfilInicial: _profile,
                                     ),
                                   ),
                                 );
+                                if (actualizado == true && mounted) {
+                                  await _cargarDatos();
+                                }
                               },
                             ),
                             const SizedBox(height: 10),
-                            _buildSettingsTile(
-                              icon: Icons.storefront_outlined,
-                              title: 'Upgrade to Business (Local)',
-                              cardBg: cardBg,
-                              borderColor: borderColor,
-                              textPrimary: textPrimary,
-                              isDark: isDark,
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: const Text(
-                                      'Solicitud para registrarse como negocio local enviada.',
-                                    ),
-                                    backgroundColor: const Color(0xFF1B7F4B),
-                                    behavior: SnackBarBehavior.floating,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                            const SizedBox(height: 10),
-                            _buildSettingsTile(
-                              icon: Icons.verified_user_outlined,
-                              title: 'Community Rules',
-                              cardBg: cardBg,
-                              borderColor: borderColor,
-                              textPrimary: textPrimary,
-                              isDark: isDark,
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: const Text(
-                                      'Reglas de convivencia de colonia y bazar spotMarket.',
-                                    ),
-                                    backgroundColor: primaryColor,
-                                    behavior: SnackBarBehavior.floating,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
+                            () {
+                              final esPuesto = BusinessModeController.instance.esModoPuesto;
+                              final businessTitle = _localPuesto == null
+                                  ? 'Poner un puesto'
+                                  : (esPuesto ? 'Volver a perfil personal' : 'Cambiar a perfil de puesto');
+                              final businessIcon = _localPuesto == null
+                                  ? Icons.storefront_outlined
+                                  : (esPuesto ? Icons.person_outline_rounded : Icons.storefront_rounded);
+
+                              return _buildSettingsTile(
+                                icon: businessIcon,
+                                title: businessTitle,
+                                cardBg: cardBg,
+                                borderColor: borderColor,
+                                textPrimary: textPrimary,
+                                isDark: isDark,
+                                onTap: () async {
+                                  if (_localPuesto == null) {
+                                    final nuevo = await Navigator.push<Map<String, dynamic>>(
+                                      context,
+                                      MaterialPageRoute(builder: (_) => const LocalFormScreen()),
+                                    );
+                                    if (nuevo != null) {
+                                      await _cargarDatos();
+                                    }
+                                  } else {
+                                    setState(() {
+                                      BusinessModeController.instance.alternarModo();
+                                    });
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          BusinessModeController.instance.esModoPuesto
+                                              ? 'Has cambiado al Perfil de Puesto.'
+                                              : 'Has vuelto a tu Perfil Personal.',
+                                        ),
+                                        backgroundColor: primaryColor,
+                                        behavior: SnackBarBehavior.floating,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              );
+                            }(),
+
                             const SizedBox(height: 10),
                             _buildSettingsTile(
                               icon: Icons.logout_rounded,
@@ -536,18 +695,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
                       const SizedBox(height: 30),
                     ],
+                  ],
                   ),
                 ),
               ),
       ),
 
-      // 6. BARRA DE NAVEGACIÓN INFERIOR
-      bottomNavigationBar: _buildBottomNavigationBar(
-        cardBg: cardBg,
-        borderColor: borderColor,
-        textSecondary: textSecondary,
-        primaryColor: primaryColor,
-        isDark: isDark,
+      // 6. BARRA DE NAVEGACIÓN INFERIOR UNIFICADA
+      bottomNavigationBar: AppBottomNavBar(
+        currentIndex: 4,
+        onSpotAdded: (_) => _cargarDatos(),
       ),
     );
   }
@@ -568,88 +725,100 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Center(
       child: Column(
         children: [
-          // Avatar con NetworkImage o Iniciales y badge de cámara
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                width: 90,
-                height: 90,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: isDark ? const Color(0xFF3A3631) : Colors.white,
-                    width: 3,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withAlpha(isDark ? 40 : 15),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
+          // Avatar interactivo con NetworkImage o Iniciales y badge de cámara
+          GestureDetector(
+            onTap: _isUploadingProfilePhoto ? null : _cambiarFotoPerfil,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: 90,
+                  height: 90,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: isDark ? const Color(0xFF3A3631) : Colors.white,
+                      width: 3,
                     ),
-                  ],
-                ),
-                child: ClipOval(
-                  child: (fotoUrl != null && fotoUrl.isNotEmpty)
-                      ? Image.network(
-                          fotoUrl,
-                          fit: BoxFit.cover,
-                          width: 90,
-                          height: 90,
-                          errorBuilder: (context, error, stackTrace) =>
-                              _buildInitialsContainer(
-                                initials,
-                                primaryColor,
-                                isDark,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withAlpha(isDark ? 40 : 15),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: ClipOval(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        (fotoUrl != null && fotoUrl.isNotEmpty)
+                            ? Image.network(
+                                fotoUrl,
+                                fit: BoxFit.cover,
+                                width: 90,
+                                height: 90,
+                                errorBuilder: (context, error, stackTrace) =>
+                                    _buildInitialsContainer(
+                                  initials,
+                                  primaryColor,
+                                  isDark,
+                                ),
+                              )
+                            : _buildInitialsContainer(initials, primaryColor, isDark),
+                        if (_isUploadingProfilePhoto)
+                          Container(
+                            color: Colors.black.withAlpha(140),
+                            child: const Center(
+                              child: SizedBox(
+                                width: 26,
+                                height: 26,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                  valueColor:
+                                      AlwaysStoppedAnimation<Color>(Colors.white),
+                                ),
                               ),
-                        )
-                      : _buildInitialsContainer(initials, primaryColor, isDark),
-                ),
-              ),
-              // Badge circular naranja de cámara
-              Positioned(
-                right: -2,
-                bottom: -2,
-                child: GestureDetector(
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: const Text('Actualizar foto de perfil.'),
-                        backgroundColor: primaryColor,
-                        behavior: SnackBarBehavior.floating,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    );
-                  },
-                  child: Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: primaryColor,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isDark ? AppColors.darkScaffold : Colors.white,
-                        width: 2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withAlpha(25),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
-                        ),
+                            ),
+                          ),
                       ],
                     ),
-                    child: const Icon(
-                      Icons.camera_alt,
-                      color: Colors.white,
-                      size: 16,
+                  ),
+                ),
+                // Badge circular naranja de cámara en la esquina inferior derecha
+                Positioned(
+                  right: -2,
+                  bottom: -2,
+                  child: GestureDetector(
+                    onTap: _isUploadingProfilePhoto ? null : _cambiarFotoPerfil,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: primaryColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: isDark ? AppColors.darkScaffold : Colors.white,
+                          width: 2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withAlpha(25),
+                            blurRadius: 4,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.camera_alt,
+                        color: Colors.white,
+                        size: 15,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
 
           const SizedBox(height: 14),
@@ -888,7 +1057,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
               : '—'
         : ratingValue.toStringAsFixed(1);
     final activeCount = _userSpots
-        .where((s) => (s['activo'] ?? s['Activo']) == true)
+        .where((s) =>
+            (s['activo'] ?? s['Activo']) == true &&
+            (s['es_local'] ?? s['Es_local']) != true)
         .length;
     final memberYear = _profile != null
         ? _profile!.fechaRegistro.year.toString()
@@ -1119,7 +1290,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required bool isDark,
     required Color primaryColor,
   }) {
-    if (_userSpots.isEmpty) {
+    final personalSpots = _userSpots.where((s) {
+      final esLocal = s['es_local'] ?? s['Es_local'];
+      return esLocal != true;
+    }).toList();
+
+    if (personalSpots.isEmpty) {
       return Container(
         margin: const EdgeInsets.symmetric(horizontal: 20),
         padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
@@ -1207,7 +1383,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          for (final spot in _userSpots)
+          for (final spot in personalSpots)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Dismissible(
@@ -1244,9 +1420,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   title: (spot['Titulo'] ?? spot['titulo'] ?? 'Publicación')
                       .toString(),
                   price: _formatPrice(spot['Precio'] ?? spot['precio']),
-                  imageUrl: _getSpotCoverPhoto(
-                    spot['foto_spot'] ?? spot['Foto_spot'],
-                  ),
+                  imageUrl: (spot['foto_url'] ?? spot['Foto_url'])?.toString() ??
+                      _getSpotCoverPhoto(
+                        spot['foto_spot'] ?? spot['Foto_spot'],
+                        spot['foto_url'] ?? spot['Foto_url'],
+                      ),
                   activo: (spot['activo'] ?? spot['Activo']) == true,
                   cardBg: cardBg,
                   borderColor: borderColor,
@@ -1277,7 +1455,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }) {
     final placeholder = Container(
       color: isDark ? const Color(0xFF2D2A26) : const Color(0xFFEDE9E3),
-      child: Icon(Icons.image_outlined, color: textPrimary.withAlpha(120)),
+      child: Center(
+        child: Icon(
+          Icons.image_outlined,
+          color: textPrimary.withAlpha(120),
+          size: 26,
+        ),
+      ),
     );
 
     return Container(
@@ -1305,6 +1489,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ? Image.network(
                       imageUrl,
                       fit: BoxFit.cover,
+                      loadingBuilder: (context, child, loadingProgress) {
+                        if (loadingProgress == null) return child;
+                        return Container(
+                          color: isDark ? const Color(0xFF2D2A26) : const Color(0xFFEDE9E3),
+                          child: Center(
+                            child: SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                value: loadingProgress.expectedTotalBytes != null
+                                    ? loadingProgress.cumulativeBytesLoaded /
+                                        loadingProgress.expectedTotalBytes!
+                                    : null,
+                                valueColor: AlwaysStoppedAnimation<Color>(primaryColor),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                       errorBuilder: (context, error, stackTrace) => placeholder,
                     )
                   : placeholder,
@@ -1349,6 +1553,496 @@ class _ProfileScreenState extends State<ProfileScreen> {
           Icon(Icons.chevron_left_rounded, color: textSecondary, size: 22),
         ],
       ),
+    );
+  }
+
+  /// Vista completa del Perfil de Puesto Comercial cuando esModoPuesto == true
+  Widget _buildBusinessProfileBody({
+    required Map<String, dynamic> puesto,
+    required Color cardBg,
+    required Color borderColor,
+    required Color textPrimary,
+    required Color textSecondary,
+    required Color primaryColor,
+    required bool isDark,
+  }) {
+    final titulo = (puesto['titulo'] ?? puesto['nombre'] ?? 'Mi Puesto').toString();
+    final direccion = (puesto['direccion'] ?? 'Dirección disponible en colonia').toString();
+    final fotoUrl = puesto['foto_url']?.toString();
+    final haceEnvios = puesto['hace_envios'] == true;
+    final precioEnvio = puesto['precio_envio']?.toString();
+    final rangoPrecios = (puesto['rango_precios'] ?? '\$\$ Moderado').toString();
+    final menuList = (puesto['producto_menu'] as List<dynamic>?) ?? [];
+    final totalProductos = menuList.length;
+
+    return Column(
+      children: [
+        const SizedBox(height: 12),
+
+        // 1. CABECERA COMERCIAL (FOTO PRINCIPAL, NOMBRE, DIRECCIÓN, BADGE)
+        Center(
+          child: Column(
+            children: [
+              Container(
+                width: 96,
+                height: 96,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  color: primaryColor.withAlpha(20),
+                  border: Border.all(
+                    color: primaryColor.withAlpha(140),
+                    width: 2.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: primaryColor.withAlpha(isDark ? 35 : 18),
+                      blurRadius: 14,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(19),
+                  child: (fotoUrl != null && fotoUrl.isNotEmpty)
+                      ? Image.network(
+                          fotoUrl,
+                          fit: BoxFit.cover,
+                          errorBuilder: (context, error, stackTrace) => Icon(
+                            Icons.store_mall_directory_rounded,
+                            size: 46,
+                            color: primaryColor,
+                          ),
+                        )
+                      : Icon(
+                          Icons.storefront_rounded,
+                          size: 46,
+                          color: primaryColor,
+                        ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Text(
+                  titulo,
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.rubik(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.location_on_outlined, size: 16, color: primaryColor),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        direccion,
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: textSecondary,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                decoration: BoxDecoration(
+                  color: primaryColor.withAlpha(20),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: primaryColor.withAlpha(90), width: 1),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.storefront_rounded, size: 14, color: primaryColor),
+                    const SizedBox(width: 6),
+                    Text(
+                      'PUESTO ACTIVO',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: primaryColor,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 20),
+
+        // 2. INDICADORES DE SERVICIO (ENVÍOS Y RANGO DE PRECIOS)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: borderColor, width: 1),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withAlpha(isDark ? 28 : 8),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: (haceEnvios ? const Color(0xFF1B7F4B) : primaryColor).withAlpha(20),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        haceEnvios ? Icons.delivery_dining_rounded : Icons.storefront_outlined,
+                        size: 20,
+                        color: haceEnvios ? const Color(0xFF1B7F4B) : primaryColor,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            haceEnvios ? 'Envíos a domicilio disponibles' : 'Solo entrega en el puesto',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            haceEnvios
+                                ? (precioEnvio != null && precioEnvio.isNotEmpty
+                                    ? 'Costo de envío: \$$precioEnvio MXN'
+                                    : 'Envío gratis o a convenir')
+                                : 'Visita el puesto para consumir o recoger',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              color: textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Divider(color: borderColor, height: 1),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: primaryColor.withAlpha(20),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.payments_outlined,
+                        size: 20,
+                        color: primaryColor,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Rango de precios',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            rangoPrecios,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: primaryColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 22),
+
+        // 3. SECCIÓN: MENÚ DEL PUESTO
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Menú del local',
+                style: GoogleFonts.rubik(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: textPrimary,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: primaryColor.withAlpha(20),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  totalProductos == 1
+                      ? '1 producto en el menú'
+                      : '$totalProductos productos en el menú',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: primaryColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Lista de platillos
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: menuList.isEmpty
+              ? Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(22),
+                  decoration: BoxDecoration(
+                    color: cardBg,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: borderColor),
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(Icons.restaurant_menu_rounded, size: 36, color: textSecondary),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Aún no tienes productos en el menú',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Edita tu puesto para registrar los platillos o artículos que ofreces.',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          color: textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Column(
+                  children: [
+                    for (final item in menuList) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: borderColor, width: 0.9),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withAlpha(isDark ? 25 : 8),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                width: 62,
+                                height: 62,
+                                color: primaryColor.withAlpha(15),
+                                child: (item['foto_url'] != null && item['foto_url'].toString().isNotEmpty)
+                                    ? Image.network(
+                                        item['foto_url'].toString(),
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (context, error, stackTrace) => Icon(
+                                          Icons.fastfood_rounded,
+                                          size: 26,
+                                          color: primaryColor,
+                                        ),
+                                      )
+                                    : Icon(
+                                        Icons.fastfood_rounded,
+                                        size: 26,
+                                        color: primaryColor,
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    (item['nombre'] ?? 'Platillo').toString(),
+                                    style: GoogleFonts.rubik(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: textPrimary,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  if (item['descripcion'] != null && item['descripcion'].toString().isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      item['descripcion'].toString(),
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 12,
+                                        color: textSecondary,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '\$${item['precio']} MXN',
+                                    style: GoogleFonts.rubik(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: primaryColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+
+        const SizedBox(height: 22),
+
+        // 4. BOTONES DE ACCIÓN: EDITAR PUESTO Y MENÚ & VOLVER A PERFIL PERSONAL
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Column(
+            children: [
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    final actualizado = await Navigator.push<Map<String, dynamic>>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => LocalFormScreen(localExistente: puesto),
+                      ),
+                    );
+                    if (actualizado != null) {
+                      await _cargarDatos();
+                    }
+                  },
+                  icon: const Icon(Icons.edit_note_rounded, size: 20),
+                  label: Text(
+                    'Editar puesto y menú',
+                    style: GoogleFonts.rubik(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryColor,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      BusinessModeController.instance.setModoPuesto(false);
+                    });
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: const Text('Has vuelto a tu Perfil Personal.'),
+                        backgroundColor: primaryColor,
+                        behavior: SnackBarBehavior.floating,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.person_outline_rounded, size: 20),
+                  label: Text(
+                    'Volver a perfil personal',
+                    style: GoogleFonts.rubik(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: primaryColor,
+                    side: BorderSide(color: primaryColor, width: 1.4),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 32),
+      ],
     );
   }
 
@@ -1405,176 +2099,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  /// Barra de navegación inferior con 5 accesos directos
-  Widget _buildBottomNavigationBar({
-    required Color cardBg,
-    required Color borderColor,
-    required Color textSecondary,
-    required Color primaryColor,
-    required bool isDark,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: cardBg,
-        border: Border(top: BorderSide(color: borderColor, width: 1)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(isDark ? 50 : 15),
-            blurRadius: 10,
-            offset: const Offset(0, -3),
-          ),
-        ],
-      ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 64,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              // 1. Mapa
-              _buildNavItem(
-                index: 0,
-                icon: Icons.map_outlined,
-                activeIcon: Icons.map_rounded,
-                primaryColor: primaryColor,
-                textSecondary: textSecondary,
-                onTap: () {
-                  if (Navigator.canPop(context)) {
-                    Navigator.pop(context);
-                  } else {
-                    Navigator.pushReplacement(
-                      context,
-                      MaterialPageRoute(builder: (_) => const MapHomeScreen()),
-                    );
-                  }
-                },
-              ),
-
-              // 2. Búsqueda
-              _buildNavItem(
-                index: 1,
-                icon: Icons.search_rounded,
-                activeIcon: Icons.search_rounded,
-                primaryColor: primaryColor,
-                textSecondary: textSecondary,
-                onTap: () {
-                  setState(() => _currentNavIndex = 1);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: const Text(
-                        'Búsqueda de productos y puestos en colonia.',
-                      ),
-                      backgroundColor: primaryColor,
-                      behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  );
-                },
-              ),
-
-              // 3. Botón central flotante "+" (Agregar publicación)
-              GestureDetector(
-                onTap: () async {
-                  final result = await Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const AddSpotScreen()),
-                  );
-                  if (result != null) {
-                    _cargarDatos();
-                  }
-                },
-                child: Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: primaryColor,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: primaryColor.withAlpha(120),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  child: const Icon(
-                    Icons.add_rounded,
-                    color: Colors.white,
-                    size: 28,
-                  ),
-                ),
-              ),
-
-              // 4. Notificaciones
-              _buildNavItem(
-                index: 3,
-                icon: Icons.notifications_none_rounded,
-                activeIcon: Icons.notifications_rounded,
-                primaryColor: primaryColor,
-                textSecondary: textSecondary,
-                onTap: () {
-                  setState(() => _currentNavIndex = 3);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: const Text(
-                        'No tienes notificaciones pendientes.',
-                      ),
-                      backgroundColor: primaryColor,
-                      behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  );
-                },
-              ),
-
-              // 5. Perfil activo (destacado en mandarina #F05A24)
-              _buildNavItem(
-                index: 4,
-                icon: Icons.person_outline_rounded,
-                activeIcon: Icons.person_rounded,
-                primaryColor: primaryColor,
-                textSecondary: textSecondary,
-                onTap: () {
-                  setState(() => _currentNavIndex = 4);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Elemento individual de navegación
-  Widget _buildNavItem({
-    required int index,
-    required IconData icon,
-    required IconData activeIcon,
-    required Color primaryColor,
-    required Color textSecondary,
-    required VoidCallback onTap,
-  }) {
-    final isSelected = _currentNavIndex == index;
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Icon(
-          isSelected ? activeIcon : icon,
-          color: isSelected ? primaryColor : textSecondary,
-          size: 26,
         ),
       ),
     );

@@ -62,6 +62,9 @@ class ChatScreen extends StatefulWidget {
   @visibleForTesting
   static String? mockCurrentUserId;
 
+  @visibleForTesting
+  static Future<void> Function(dynamic claveChat)? mockMarcarLeidos;
+
   const ChatScreen({
     super.key,
     this.claveSpot,
@@ -287,12 +290,13 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _inicializarDatos() async {
     // 1. Asignar valores inmediatos recibidos por constructor
+    final isLocal = widget.spotItem?.type == SpotType.localBusiness || widget.vendedorRol == 'Local';
     _spotTitulo = widget.spotItem?.title ?? widget.spotTitulo ?? 'Producto';
     _spotPrecio = widget.spotItem?.price ?? widget.spotPrecio ?? 0.0;
     _spotFotoUrl = widget.spotItem?.imageUrl ?? widget.spotFotoUrl;
-    _vendedorNombre = widget.vendedorNombre ?? 'Laura';
-    _vendedorFotoUrl = widget.vendedorFotoUrl;
-    _vendedorRol = widget.vendedorRol ?? 'Vendedor';
+    _vendedorNombre = widget.vendedorNombre ?? (isLocal ? _spotTitulo! : 'Laura');
+    _vendedorFotoUrl = widget.vendedorFotoUrl ?? (isLocal ? _spotFotoUrl : null);
+    _vendedorRol = widget.vendedorRol ?? (isLocal ? 'Local' : 'Vendedor');
 
     // 2. Si ya recibimos la clave_chat directa
     if (widget.claveChat != null) {
@@ -303,6 +307,7 @@ class _ChatScreenState extends State<ChatScreen> {
           _isLoadingChat = false;
         });
         _cargarDetallesFaltantes();
+        _marcarMensajesComoLeidos();
         return;
       }
     }
@@ -327,6 +332,7 @@ class _ChatScreenState extends State<ChatScreen> {
       });
 
       _cargarDetallesFaltantes();
+      _marcarMensajesComoLeidos();
     } catch (e) {
       debugPrint('Error al inicializar sala de chat: $e');
       if (!mounted) return;
@@ -347,62 +353,140 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Carga datos complementarios del spot o usuario si no vinieron en el constructor
   Future<void> _cargarDetallesFaltantes() async {
     final spotId = widget.claveSpot ?? widget.spotItem?.id;
-    if (spotId != null && (_spotFotoUrl == null || _spotTitulo == 'Producto')) {
+    bool isLocalSpot = false;
+    if (spotId != null) {
       final spotData = await ChatService.obtenerDetallesSpot(spotId);
       if (spotData != null && mounted) {
+        isLocalSpot = (spotData['es_local'] ?? spotData['Es_local']) == true;
         setState(() {
           _spotTitulo = spotData['titulo']?.toString() ?? _spotTitulo;
           if (spotData['precio'] != null) {
             _spotPrecio =
                 double.tryParse(spotData['precio'].toString()) ?? _spotPrecio;
           }
-          final fotos = spotData['foto_spot'] as List<dynamic>?;
-          if (fotos != null && fotos.isNotEmpty) {
-            for (final f in fotos) {
-              if (f is Map) {
-                if (f['es_portada'] == true && f['url_foto'] != null) {
-                  _spotFotoUrl = f['url_foto'].toString();
-                  break;
+          final spotFoto = (spotData['foto_url'] ?? spotData['Foto_url'])?.toString();
+          if (spotFoto != null && spotFoto.isNotEmpty) {
+            _spotFotoUrl = spotFoto;
+          } else {
+            final fotos = spotData['foto_spot'] as List<dynamic>?;
+            if (fotos != null && fotos.isNotEmpty) {
+              for (final f in fotos) {
+                if (f is Map) {
+                  if (f['es_portada'] == true && f['url_foto'] != null) {
+                    _spotFotoUrl = f['url_foto'].toString();
+                    break;
+                  }
+                  _spotFotoUrl ??= f['url_foto']?.toString();
                 }
-                _spotFotoUrl ??= f['url_foto']?.toString();
               }
             }
+          }
+
+          if (isLocalSpot) {
+            _vendedorNombre = spotData['titulo']?.toString() ?? _vendedorNombre;
+            _vendedorFotoUrl = _spotFotoUrl ?? _vendedorFotoUrl;
+            _vendedorRol = 'Local';
           }
         });
       }
     }
 
     final vendedorId = widget.claveVendedor;
-    if (vendedorId != null && widget.vendedorNombre == null) {
+    if (!isLocalSpot && vendedorId != null && (_vendedorFotoUrl == null || widget.vendedorNombre == null)) {
       final usuarioData = await ChatService.obtenerDetallesUsuario(vendedorId);
       if (usuarioData != null && mounted) {
         setState(() {
           _vendedorNombre =
-              usuarioData['nombre_usuario']?.toString() ?? _vendedorNombre;
+              widget.vendedorNombre ?? usuarioData['nombre_usuario']?.toString() ?? _vendedorNombre;
           _vendedorFotoUrl =
-              usuarioData['foto_perfil']?.toString() ?? _vendedorFotoUrl;
+              widget.vendedorFotoUrl ?? usuarioData['foto_perfil']?.toString() ?? _vendedorFotoUrl;
           final rolMap = usuarioData['rol'];
           if (rolMap is Map && rolMap['nombre_rol'] != null) {
-            _vendedorRol = rolMap['nombre_rol'].toString();
+            _vendedorRol = widget.vendedorRol ?? rolMap['nombre_rol'].toString();
           }
         });
+      }
+    }
+
+    // Si el usuario actual es el vendedor, consultar los datos del comprador
+    if (_claveChat != null && widget.claveVendedor?.toString() == _currentUser.id && ChatService.isSupabaseInitialized) {
+      try {
+        final chatDetails = await supabase
+            .from('chat')
+            .select('''
+              clave_comprador,
+              comprador:usuario!chat_clave_comprador_fkey(nombre_usuario, foto_perfil)
+            ''')
+            .eq('clave_chat', _claveChat)
+            .maybeSingle();
+
+        if (chatDetails != null && chatDetails['comprador'] != null && mounted) {
+          final comp = chatDetails['comprador'] as Map<String, dynamic>;
+          setState(() {
+            _vendedorNombre = widget.vendedorNombre ?? comp['nombre_usuario']?.toString() ?? _vendedorNombre;
+            _vendedorFotoUrl = widget.vendedorFotoUrl ?? comp['foto_perfil']?.toString() ?? _vendedorFotoUrl;
+            _vendedorRol = widget.vendedorRol ?? 'Comprador';
+          });
+        }
+      } catch (e) {
+        debugPrint('Nota al consultar comprador de la conversación: $e');
       }
     }
   }
 
   /// Stream de mensajes en tiempo real usando 'num_consecutiva' como llave primaria
   Stream<List<Map<String, dynamic>>> _streamMensajes(dynamic claveChat) {
+    final Stream<List<Map<String, dynamic>>> baseStream;
     if (ChatScreen.mockStreamMensajes != null) {
-      return ChatScreen.mockStreamMensajes!(claveChat);
+      baseStream = ChatScreen.mockStreamMensajes!(claveChat);
+    } else if (!ChatService.isSupabaseInitialized) {
+      baseStream = ChatService.obtenerStreamMensajes(claveChat);
+    } else {
+      baseStream = supabase
+          .from('mensaje')
+          .stream(primaryKey: ['num_consecutiva'])
+          .eq('clave_chat', claveChat)
+          .order('num_consecutiva', ascending: false);
     }
-    if (!ChatService.isSupabaseInitialized) {
-      return ChatService.obtenerStreamMensajes(claveChat);
+
+    return baseStream.map((messages) {
+      final hasUnread = messages.any((m) =>
+          m['clave_emisor']?.toString() != _currentUser.id &&
+          m['leido'] != true);
+      if (hasUnread) {
+        _marcarMensajesComoLeidos();
+      }
+      return messages;
+    });
+  }
+
+  /// Marca como leídos los mensajes recibidos en esta sala
+  Future<void> _marcarMensajesComoLeidos() async {
+    final chatRoomId = widget.claveChat ?? _claveChat;
+    if (chatRoomId == null) return;
+    try {
+      if (ChatScreen.mockMarcarLeidos != null) {
+        await ChatScreen.mockMarcarLeidos!(chatRoomId);
+        ChatService.recargarContador();
+        return;
+      }
+      if (ChatService.isSupabaseInitialized) {
+        await supabase
+            .from('mensaje')
+            .update({'leido': true})
+            .eq('clave_chat', chatRoomId)
+            .neq('clave_emisor', _currentUser.id)
+            .or('leido.is.null,leido.eq.false');
+      } else {
+        await ChatService.marcarMensajesComoLeidos(
+          claveChat: chatRoomId,
+          currentUserId: _currentUser.id,
+        );
+      }
+      ChatService.recargarContador();
+    } catch (e) {
+      debugPrint('Error al marcar mensajes como leídos: $e');
     }
-    return supabase
-        .from('mensaje')
-        .stream(primaryKey: ['num_consecutiva'])
-        .eq('clave_chat', claveChat)
-        .order('num_consecutiva', ascending: false);
   }
 
   /// Envío de mensajes con onSendPressed de flutter_chat_ui
@@ -433,6 +517,7 @@ class _ChatScreenState extends State<ChatScreen> {
           'clave_emisor': _currentUser.id,
           'contenido': mensaje.text,
           'fecha_envio': DateTime.now().toUtc().toIso8601String(),
+          'leido': false,
         });
       } else {
         await ChatService.enviarMensaje(
@@ -492,6 +577,7 @@ class _ChatScreenState extends State<ChatScreen> {
             'contenido': '',
             'url_adjunto': url,
             'fecha_envio': DateTime.now().toUtc().toIso8601String(),
+            'leido': false,
           });
         } else {
           await ChatService.enviarMensaje(
@@ -656,6 +742,14 @@ class _ChatScreenState extends State<ChatScreen> {
                       stream: _streamMensajes(chatRoomId),
                       builder: (context, snapshot) {
                         final rawList = snapshot.data ?? [];
+                        final hasUnreadFromOther = rawList.any((row) =>
+                            row['clave_emisor']?.toString() != _currentUser.id &&
+                            row['leido'] != true);
+                        if (hasUnreadFromOther) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            _marcarMensajesComoLeidos();
+                          });
+                        }
                         // Mapeo de cada fila a 'types.TextMessage' o 'types.ImageMessage'
                         final messages = rawList.map((row) {
                           final id =
@@ -663,9 +757,13 @@ class _ChatScreenState extends State<ChatScreen> {
                                       row['clave_mensaje'] ??
                                       UniqueKey().toString())
                                   .toString();
-                          final emisorId = (row['clave_emisor'] ?? '')
-                              .toString();
-                          final author = types.User(id: emisorId);
+                          final emisorId = (row['clave_emisor'] ?? '').toString();
+                          final isMe = emisorId == _currentUser.id;
+                          final author = types.User(
+                            id: emisorId,
+                            firstName: isMe ? 'Tú' : _vendedorNombre,
+                            imageUrl: isMe ? null : _vendedorFotoUrl,
+                          );
                           final text = (row['contenido'] ?? '').toString();
                           final fechaStr = row['fecha_envio']?.toString();
                           final createdAt = fechaStr != null
@@ -701,6 +799,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           onSendPressed: _handleSendPressed,
                           user: _currentUser,
                           theme: chatTheme,
+                          showUserAvatars: true,
                           emptyState: _buildEmptyState(textSecondary),
                           onAttachmentPressed: () =>
                               _seleccionarYEnviarFoto(ImageSource.camera),

@@ -5,13 +5,16 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:spot_market/core/controllers/business_mode_controller.dart';
 import 'package:spot_market/models/chat_message.dart';
 import 'package:spot_market/models/spot_item.dart';
 import 'package:spot_market/screens/chat/chat_screen.dart';
 import 'package:spot_market/screens/chat/chats_list_screen.dart';
 import 'package:spot_market/screens/home/map_home_screen.dart';
+import 'package:spot_market/screens/profile/profile_screen.dart';
 import 'package:spot_market/services/chat_service.dart';
 import 'package:spot_market/services/rating_service.dart';
+import 'package:spot_market/widgets/app_bottom_nav_bar.dart';
 import 'package:spot_market/widgets/spot_preview_modal.dart';
 
 void main() {
@@ -460,8 +463,130 @@ void main() {
 
       expect(find.text('Interesados: Playera Retro'), findsOneWidget);
       expect(find.text('Pedro'), findsOneWidget);
-      expect(find.text('Interesado'), findsOneWidget);
+      expect(find.text('Comprador'), findsOneWidget);
       expect(find.text('¿Me la dejas en \$35?'), findsOneWidget);
+    });
+
+    testWidgets('ChatsListScreen renders two tabs (Compradores and Vendedores) and switches between them', (WidgetTester tester) async {
+      ChatService.mockObtenerChats = ({userId, claveSpotFiltro}) async => [
+        {
+          'clave_chat': 101,
+          'clave_spot': 1,
+          'clave_comprador': 'interesado_ana',
+          'clave_vendedor': 'user_me',
+          'fecha_apertura': '2026-11-05T12:00:00Z',
+          'spot': {
+            'clave_spot': 1,
+            'titulo': 'Chamarra de Piel',
+            'precio': 500.0,
+          },
+          'comprador': {
+            'nombre_usuario': 'Ana Compradora',
+          },
+          'mensaje': [
+            {
+              'contenido': 'Hola Ana',
+              'fecha_envio': '2026-11-05T12:01:00Z',
+              'clave_emisor': 'user_me',
+            }
+          ],
+        },
+        {
+          'clave_chat': 102,
+          'clave_spot': 2,
+          'clave_comprador': 'user_me',
+          'clave_vendedor': 'vendedor_beto',
+          'fecha_apertura': '2026-11-05T11:00:00Z',
+          'spot': {
+            'clave_spot': 2,
+            'titulo': 'Reloj Vintage',
+            'precio': 350.0,
+          },
+          'vendedor': {
+            'nombre_usuario': 'Beto Vendedor',
+          },
+          'mensaje': [
+            {
+              'contenido': '¿Sigue disponible?',
+              'fecha_envio': '2026-11-05T11:05:00Z',
+              'clave_emisor': 'user_me',
+            }
+          ],
+        },
+      ];
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ChatsListScreen(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pestañas visibles
+      expect(find.text('Compradores'), findsOneWidget);
+      expect(find.text('Vendedores'), findsOneWidget);
+
+      // En la pestaña activa (Compradores) vemos a Ana
+      expect(find.text('Ana Compradora'), findsOneWidget);
+      expect(find.text('Chamarra de Piel • \$500'), findsOneWidget);
+
+      // Cambiamos a la pestaña "Vendedores"
+      await tester.tap(find.text('Vendedores'));
+      await tester.pumpAndSettle();
+
+      // En la pestaña Vendedores vemos a Beto
+      expect(find.text('Beto Vendedor'), findsOneWidget);
+      expect(find.text('Reloj Vintage • \$350'), findsOneWidget);
+    });
+
+    testWidgets('ChatsListScreen shows confirmation dialog and deletes conversation', (WidgetTester tester) async {
+      dynamic deletedChatId;
+      ChatService.mockEliminarChat = (claveChat) async {
+        deletedChatId = claveChat;
+      };
+
+      ChatService.mockObtenerChats = ({userId, claveSpotFiltro}) async => [
+        {
+          'clave_chat': 'chat_a_borrar_999',
+          'clave_spot': 5,
+          'clave_comprador': 'interesado_borrar',
+          'clave_vendedor': 'user_me',
+          'spot': {
+            'titulo': 'Mochila Urbana',
+            'precio': 150.0,
+          },
+          'comprador': {
+            'nombre_usuario': 'Usuario Temporal',
+          },
+          'mensaje': [],
+        }
+      ];
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ChatsListScreen(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Usuario Temporal'), findsOneWidget);
+
+      // Pulsar icono de eliminar en la tarjeta
+      await tester.tap(find.byTooltip('Cerrar conversación'));
+      await tester.pumpAndSettle();
+
+      // Verifica diálogo de confirmación
+      expect(find.text('¿Cerrar conversación?'), findsOneWidget);
+      expect(find.text('Se eliminará el historial de mensajes.'), findsOneWidget);
+
+      // Confirmar eliminación
+      await tester.tap(find.widgetWithText(FilledButton, 'Eliminar'));
+      await tester.pumpAndSettle();
+
+      expect(deletedChatId, 'chat_a_borrar_999');
+      // La tarjeta ya no está presente
+      expect(find.text('Usuario Temporal'), findsNothing);
+      expect(find.text('Conversación cerrada y eliminada'), findsOneWidget);
     });
 
     testWidgets('MapHomeScreen search bar chat icon navigates to ChatsListScreen', (WidgetTester tester) async {
@@ -540,6 +665,264 @@ void main() {
 
       expect(find.byType(ChatsListScreen), findsOneWidget);
       expect(find.text('Interesados: Chamarra Denim'), findsOneWidget);
+    });
+
+    testWidgets('SpotPreviewModal notifies user to login if no active session when tapping Acordar punto de entrega', (WidgetTester tester) async {
+      SpotPreviewModal.mockCurrentUserId = '';
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SpotPreviewModal(spot: testSpot),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Acordar punto de entrega'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Inicia sesión para acordar un punto de entrega'), findsOneWidget);
+    });
+  });
+
+  group('Unified AppBottomNavBar & Realtime Unread Badge tests', () {
+    tearDown(() {
+      AppBottomNavBar.mockUnreadCount = null;
+      ChatService.resetLocalData();
+    });
+
+    testWidgets('AppBottomNavBar renders all 5 items with chat bubble icon', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            bottomNavigationBar: AppBottomNavBar(currentIndex: 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify items
+      expect(find.byIcon(Icons.map_rounded), findsOneWidget); // active
+      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.add_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget); // inactive
+      expect(find.byIcon(Icons.person_outline_rounded), findsOneWidget);
+    });
+
+    testWidgets('AppBottomNavBar hides badge when unreadCount is 0', (WidgetTester tester) async {
+      AppBottomNavBar.mockUnreadCount = 0;
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            bottomNavigationBar: AppBottomNavBar(currentIndex: 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // No badge number should be displayed
+      expect(find.text('0'), findsNothing);
+      expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
+    });
+
+    testWidgets('AppBottomNavBar displays badge "3" when unreadCount is 3', (WidgetTester tester) async {
+      AppBottomNavBar.mockUnreadCount = 3;
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            bottomNavigationBar: AppBottomNavBar(currentIndex: 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('3'), findsOneWidget);
+    });
+
+    testWidgets('AppBottomNavBar displays badge "99+" when unreadCount exceeds 99', (WidgetTester tester) async {
+      AppBottomNavBar.mockUnreadCount = 125;
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            bottomNavigationBar: AppBottomNavBar(currentIndex: 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('99+'), findsOneWidget);
+    });
+
+    testWidgets('Tapping Chat icon in AppBottomNavBar navigates to ChatsListScreen', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            bottomNavigationBar: AppBottomNavBar(currentIndex: 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.chat_bubble_outline));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChatsListScreen), findsOneWidget);
+    });
+
+    testWidgets('ChatScreen marks messages as read and sets leido false on send', (WidgetTester tester) async {
+      String? markedChatId;
+      ChatService.mockMarcarLeidos = (chatId) async {
+        markedChatId = chatId.toString();
+      };
+
+      String? sentChatId;
+      String? sentText;
+      ChatScreen.mockSendMessage = (chatId, text) async {
+        sentChatId = chatId;
+        sentText = text;
+      };
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ChatScreen(
+            claveChat: 'chat-test-uuid-1234',
+            spotTitulo: 'Pastel de Chocolate',
+            spotPrecio: 150.0,
+            vendedorNombre: 'Pastelería',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify that chat messages were marked as read upon entering the conversation
+      expect(markedChatId, 'chat-test-uuid-1234');
+
+      // Send a message
+      await tester.enterText(find.byType(TextField), '¿Tienen de fresa?');
+      await tester.tap(find.byIcon(Icons.near_me_rounded));
+      await tester.pumpAndSettle();
+
+      expect(sentChatId, 'chat-test-uuid-1234');
+      expect(sentText, '¿Tienen de fresa?');
+    });
+
+    testWidgets('MapHomeScreen and ProfileScreen both contain AppBottomNavBar', (WidgetTester tester) async {
+      // 1. Verify MapHomeScreen contains AppBottomNavBar
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: MapHomeScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(AppBottomNavBar), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // 2. Verify ProfileScreen contains AppBottomNavBar
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ProfileScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(AppBottomNavBar), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 200));
+    });
+
+    testWidgets('Badge count filters strictly by esModoPuesto and updates immediately on mode toggle', (WidgetTester tester) async {
+      const myUserId = 'user_test_99';
+      ChatScreen.mockCurrentUserId = myUserId;
+      ChatService.mockUserId = myUserId;
+
+      // Mock 3 chats:
+      // Chat 1: Personal purchase (buyer == myUserId) with 2 unread messages
+      // Chat 2: Personal sale of reseller item (seller == myUserId, es_local == false) with 1 unread message
+      // Chat 3: Business sale from local (seller == myUserId, es_local == true) with 4 unread messages
+      final mockChats = [
+        {
+          'clave_chat': 'chat_personal_purchase',
+          'clave_comprador': myUserId,
+          'clave_vendedor': 'vendor_other',
+          'spot': {'es_local': false, 'titulo': 'Libro usado'},
+          'mensaje': [
+            {'clave_emisor': 'vendor_other', 'leido': false, 'contenido': 'Hola'},
+            {'clave_emisor': 'vendor_other', 'leido': false, 'contenido': 'Sigue disponible'},
+          ],
+        },
+        {
+          'clave_chat': 'chat_personal_sale',
+          'clave_comprador': 'buyer_other',
+          'clave_vendedor': myUserId,
+          'spot': {'es_local': false, 'titulo': 'Gorra vintage'},
+          'mensaje': [
+            {'clave_emisor': 'buyer_other', 'leido': false, 'contenido': '¿Dónde entregas?'},
+          ],
+        },
+        {
+          'clave_chat': 'chat_business_sale',
+          'clave_comprador': 'buyer_tacos',
+          'clave_vendedor': myUserId,
+          'spot': {'es_local': true, 'titulo': 'Tacos El Pastor'},
+          'mensaje': [
+            {'clave_emisor': 'buyer_tacos', 'leido': false, 'contenido': 'Quiero 3 ordenes'},
+            {'clave_emisor': 'buyer_tacos', 'leido': false, 'contenido': 'Con salsa verde'},
+            {'clave_emisor': 'buyer_tacos', 'leido': false, 'contenido': '¿Cuánto tardan?'},
+            {'clave_emisor': 'buyer_tacos', 'leido': false, 'contenido': 'Gracias'},
+          ],
+        },
+      ];
+
+      ChatService.mockObtenerChats = ({userId, claveSpotFiltro}) async => mockChats;
+
+      // 1. In Personal Mode (esModoPuesto == false):
+      // Only counts chat_personal_purchase (2) + chat_personal_sale (1) = 3 unread messages
+      // Chat 3 (business local sale with 4 messages) MUST NOT be counted!
+      BusinessModeController.instance.setModoPuesto(false);
+      await ChatService.recargarContador(userId: myUserId);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            bottomNavigationBar: AppBottomNavBar(currentIndex: 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Expect badge to be "3" (2 + 1)
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('4'), findsNothing);
+      expect(find.text('7'), findsNothing);
+
+      // 2. Switch to Business Mode (esModoPuesto == true):
+      // Only counts chat_business_sale (4 unread messages)
+      // Chats 1 and 2 (personal chats with 3 messages) MUST NOT be counted!
+      BusinessModeController.instance.setModoPuesto(true);
+      await ChatService.recargarContador(userId: myUserId);
+      await tester.pumpAndSettle();
+
+      // Expect badge to immediately change to "4"
+      expect(find.text('4'), findsOneWidget);
+      expect(find.text('3'), findsNothing);
+
+      // 3. Switch back to Personal Mode:
+      BusinessModeController.instance.setModoPuesto(false);
+      await ChatService.recargarContador(userId: myUserId);
+      await tester.pumpAndSettle();
+
+      // Expect badge to immediately revert to "3"
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('4'), findsNothing);
+
+      ChatService.mockUserId = null;
+      ChatScreen.mockCurrentUserId = null;
     });
   });
 }
