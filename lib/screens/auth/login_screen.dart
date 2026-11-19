@@ -301,8 +301,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           InkWell(
                             onTap: () {
                               setState(() {
-                                _emailController.text = 'vecino@spotmarket.com';
-                                _passwordController.text = 'spotmarket123';
+                               
                               });
                             },
                             borderRadius: BorderRadius.circular(6),
@@ -314,7 +313,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   Icon(Icons.bolt_rounded, size: 16, color: primaryColor),
                                   const SizedBox(width: 2),
                                   Text(
-                                    'Autollenar demo',
+                                    '',
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w600,
@@ -331,7 +330,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                               child: Text(
-                                '¿Olvidaste tu contraseña?',
+                                '',
                                 style: GoogleFonts.plusJakartaSans(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
