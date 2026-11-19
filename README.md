@@ -72,7 +72,9 @@ lib/
 
 | Paquete | Uso |
 |---|---|
-| `image_picker` | Selección de fotos desde la galería al publicar |
+| `flutter_chat_ui` | Interfaz de mensajería en tiempo real entre compradores y vendedores |
+| `image_picker` | Selección de fotos desde la galería al publicar y editar perfil |
+
 
 ## Modo offline
 
@@ -95,27 +97,28 @@ lib/
 | Arrastrar | Hoja inferior del mapa | Expande o repliega la lista |
 | Pellizcar | Mapa | Acerca o aleja |
 
-## Base de datos
+### Base de datos
 
-Tablas en Supabase: `usuario`, `rol`, `categoria`, `spot`, `comida`, `bazar`, `reventa` y `foto_spot`.
-Almacenamiento: bucket público `spots-media` para las fotos de las publicaciones.
+- **Tablas en Supabase:** `usuario`, `rol`, `categoria`, `spot`, `comida`, `bazar`, `reventa`, `foto_spot`, `producto_menu`, `chat`, `mensaje` y `reporte`.
+- **Almacenamiento:** Buckets públicos `spots-media` y `locales` para las fotos de perfiles, puestos, menús y publicaciones.
 
 ## Roles
 
 | Rol | Alcance |
 |---|---|
-| (completar) | (completar) |
-| (completar) | (completar) |
-| (completar) | (completar) |
+| **Comprador (`clave_rol = 1`)** | Rol base asignado al registrarse. Permite explorar el mapa, filtrar spots, publicar artículos de reventa, chatear con vendedores y reportar conversaciones. Si intenta acceder a rutas administrativas muestra el aviso **"Acceso denegado"**. |
+| **Vendedor / Puesto (`clave_rol = 2`)** | Acceso al perfil comercial para crear y editar su puesto (`Puesto de comida` o `Bazar`), administrar su menú y atender chats de ventas, conservando sus funciones de comprador. |
+| **Administrador (`clave_rol = 3`)** | Acceso exclusivo al **Panel de Administrador** para auditar reportes de chat, sancionar o suspender usuarios, ocultar o eliminar spots del mapa y asignar roles. |
 
 ## Cuentas de demostración
 
 | Rol | Correo | Contraseña |
 |---|---|---|
-| (completar) | (completar) | (completar) |
-| (completar) | (completar) | (completar) |
-| (completar) | (completar) | (completar) |
+| Comprador (Rol 1) | `comp1@gmail.com` | comp123 |
+| Vendedor / Puesto (Rol 2) | `Prueba123@gmail.com` | prueba123 |
+| Administrador (Rol 3) | `admin1@gmail.com` | admin123 |
 
 ## Equipo
-
-(completar)
+- Salazar Del Villar Ivis Adriel
+- Rodriguez Cervantes Gerardo Gabriel
+- Reyes Hipolito Gerardo Eliezer 
