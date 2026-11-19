@@ -4,7 +4,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../../widgets/theme_toggle_button.dart';
 
-enum SpotCategory { todos, antojitos, bazares, segundaMano }
+enum SpotCategory { todos, puesto, bazares, segundaMano }
 
 class SpotItem {
   final String id;
@@ -46,8 +46,8 @@ class _MapScreenState extends State<MapScreen> {
     SpotItem(
       id: '1',
       title: 'Tamales y Atole Doña Lucha',
-      categoryName: 'Antojitos de Colonia',
-      category: SpotCategory.antojitos,
+      categoryName: 'Puesto de Comida',
+      category: SpotCategory.puesto,
       description: 'Tamales oaxaqueños, verdes y dulce con atole de guayaba calientito todas las mañanas.',
       distance: 'A 120 m',
       position: LatLng(19.420100, -99.161200),
@@ -76,8 +76,8 @@ class _MapScreenState extends State<MapScreen> {
     SpotItem(
       id: '4',
       title: 'Elotes y Esquites El Güero',
-      categoryName: 'Antojitos de Colonia',
-      category: SpotCategory.antojitos,
+      categoryName: 'Puesto de Comida',
+      category: SpotCategory.puesto,
       description: 'Esquites con tuétano, chile del que pica y del que no pica, mayonesa artesanal.',
       distance: 'A 280 m',
       position: LatLng(19.417800, -99.162000),
@@ -104,7 +104,7 @@ class _MapScreenState extends State<MapScreen> {
 
   Color _getMarkerColor(SpotCategory category, ColorScheme colorScheme) {
     switch (category) {
-      case SpotCategory.antojitos:
+      case SpotCategory.puesto:
         return colorScheme.primary; // Mandarina cempasúchil
       case SpotCategory.bazares:
         return colorScheme.secondary; // Rosa bugambilia
@@ -252,9 +252,9 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                   const SizedBox(width: 8),
                   _buildCategoryChip(
-                    label: 'Antojitos 🌽',
+                    label: 'Puestos 🌮',
                     icon: Icons.fastfood_rounded,
-                    category: SpotCategory.antojitos,
+                    category: SpotCategory.puesto,
                     activeColor: colorScheme.primary,
                   ),
                   const SizedBox(width: 8),

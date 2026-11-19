@@ -8,12 +8,11 @@ import '../services/chat_service.dart';
 
 /// Barra de navegación inferior unificada y reutilizable para spotMarket.
 /// Se integra tanto en [MapHomeScreen] como en [ProfileScreen].
-/// Cuenta con 5 accesos principales:
+/// Cuenta con los 4 elementos esenciales:
 /// 0: Mapa
-/// 1: Búsqueda
-/// 2: Publicar Spot / Puesto (+)
-/// 3: Chats con badge reactivo en tiempo real
-/// 4: Perfil
+/// (+): Publicar Spot / Puesto (+)
+/// 1: Mensajes (con badge reactivo en tiempo real)
+/// 2: Perfil
 class AppBottomNavBar extends StatefulWidget {
   final int currentIndex;
   final ValueChanged<dynamic>? onSpotAdded;
@@ -90,34 +89,7 @@ class _AppBottomNavBarState extends State<AppBottomNavBar> {
                 },
               ),
 
-              // 2. Búsqueda
-              _buildNavItem(
-                index: 1,
-                icon: Icons.search_rounded,
-                activeIcon: Icons.search_rounded,
-                primaryColor: primaryColor,
-                textSecondary: textSecondary,
-                onTap: () {
-                  if (widget.onSearchTap != null) {
-                    widget.onSearchTap!();
-                  } else {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: const Text(
-                          'Búsqueda de productos y puestos en colonia.',
-                        ),
-                        backgroundColor: primaryColor,
-                        behavior: SnackBarBehavior.floating,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    );
-                  }
-                },
-              ),
-
-              // 3. Botón central flotante "+" (Agregar publicación)
+              // 2. Botón central flotante "+" (Agregar publicación)
               GestureDetector(
                 onTap: () async {
                   final result = await Navigator.push(
@@ -150,7 +122,7 @@ class _AppBottomNavBarState extends State<AppBottomNavBar> {
                 ),
               ),
 
-              // 4. Chat con Badge en tiempo real
+              // 3. Mensajes / Chat con Badge en tiempo real
               ListenableBuilder(
                 listenable: Listenable.merge([
                   BusinessModeController.instance,
@@ -161,14 +133,14 @@ class _AppBottomNavBarState extends State<AppBottomNavBar> {
                       ChatService.contadorNoLeidosNotifier.value;
 
                   return _buildNavItem(
-                    index: 3,
+                    index: 1,
                     icon: Icons.chat_bubble_outline,
                     activeIcon: Icons.chat_bubble,
                     badgeCount: unreadCount,
                     primaryColor: primaryColor,
                     textSecondary: textSecondary,
                     onTap: () {
-                      if (widget.currentIndex == 3) return;
+                      if (widget.currentIndex == 1 || widget.currentIndex == 3) return;
                       Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -180,15 +152,15 @@ class _AppBottomNavBarState extends State<AppBottomNavBar> {
                 },
               ),
 
-              // 5. Perfil
+              // 4. Perfil
               _buildNavItem(
-                index: 4,
+                index: 2,
                 icon: Icons.person_outline_rounded,
                 activeIcon: Icons.person_rounded,
                 primaryColor: primaryColor,
                 textSecondary: textSecondary,
                 onTap: () {
-                  if (widget.currentIndex == 4) return;
+                  if (widget.currentIndex == 2 || widget.currentIndex == 4) return;
                   Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const ProfileScreen()),
@@ -212,7 +184,9 @@ class _AppBottomNavBarState extends State<AppBottomNavBar> {
     required VoidCallback onTap,
     int badgeCount = 0,
   }) {
-    final isSelected = widget.currentIndex == index;
+    final isSelected = widget.currentIndex == index ||
+        (index == 1 && widget.currentIndex == 3) ||
+        (index == 2 && widget.currentIndex == 4);
 
     final iconWidget = Icon(
       isSelected ? activeIcon : icon,

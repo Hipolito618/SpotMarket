@@ -19,10 +19,7 @@ import '../../widgets/filtrar_spots_bottom_sheet.dart';
 import '../../widgets/spot_options_sheet.dart';
 import '../../widgets/spot_preview_modal.dart';
 import '../chat/chats_list_screen.dart';
-import '../profile/profile_screen.dart';
 import '../spots/add_spot_screen.dart';
-
-enum MarketCategory { todos, antojitos, bazar, abiertoAhora, favoritos }
 
 class MapHomeScreen extends StatefulWidget {
   const MapHomeScreen({super.key});
@@ -35,6 +32,10 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
   final MapController _mapController = MapController();
   final DraggableScrollableController _sheetController = DraggableScrollableController();
 
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  String _textoBusqueda = '';
+
   StreamSubscription<Position>? _positionStreamSub;
 
   // Ubicación por defecto de respaldo en San Luis Potosí centro (Lat: 22.1565, Lng: -100.9855)
@@ -43,7 +44,6 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
   LatLng _userLocation = _defaultLocation;
   bool _hasGpsLocation = false;
 
-  MarketCategory _selectedCategory = MarketCategory.todos;
   FiltroSpotTipo? _filtroActivo;
   SpotItem? _selectedSpot;
   double _currentSheetSize = 0.18;
@@ -62,7 +62,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       title: 'Enchiladas Potosinas y Antojitos La Alameda',
       price: 55.0,
       type: SpotType.localBusiness,
-      category: 'Antojitos',
+      category: 'Puesto',
       distance: 'a 95 m',
       exactAddress: 'Av. Universidad 180, Col. Alameda / Centro, SLP',
       position: LatLng(22.1525, -100.9715),
@@ -90,7 +90,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       title: 'Raspados y Helados Artesanales El Sol',
       price: 35.0,
       type: SpotType.localBusiness,
-      category: 'Antojitos',
+      category: 'Puesto',
       distance: 'a 210 m',
       exactAddress: 'Calle Manuel José Othón 310, Centro, SLP',
       position: LatLng(22.1532, -100.9730),
@@ -120,7 +120,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       title: 'Raspas y Antojitos Doña Lolis',
       price: 35.0,
       type: SpotType.localBusiness,
-      category: 'Antojitos',
+      category: 'Puesto',
       distance: 'a 1.8 km',
       exactAddress: 'Calle Durango 410, Col. Popular, SLP',
       position: LatLng(22.1645, -100.9620),
@@ -148,7 +148,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       title: 'Elotes y Esquites El Chino',
       price: 40.0,
       type: SpotType.localBusiness,
-      category: 'Antojitos',
+      category: 'Puesto',
       distance: 'a 2.1 km',
       exactAddress: 'Av. México esq. Col. Popular, SLP',
       position: LatLng(22.1660, -100.9640),
@@ -178,7 +178,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       title: 'Tortas y Gorditas El Estudiante',
       price: 45.0,
       type: SpotType.localBusiness,
-      category: 'Antojitos',
+      category: 'Puesto',
       distance: 'a 4.6 km',
       exactAddress: 'Av. Manuel Nava 205, Zona Universitaria, SLP',
       position: LatLng(22.1480, -101.0160),
@@ -209,12 +209,17 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
   @override
   void initState() {
     super.initState();
+    _searchFocusNode.addListener(_onSearchFocusChanged);
     FavoritesService.instance.cargar().then((_) {
       if (mounted) setState(() {});
     });
     ConnectivityService.instance.isOnline.addListener(_alCambiarConexion);
     _cargarSpotsDesdeSupabase().then((_) => _sincronizarPendientes());
     _initLocation();
+  }
+
+  void _onSearchFocusChanged() {
+    if (mounted) setState(() {});
   }
 
   /// Envía las publicaciones guardadas sin conexión y vuelve a consultar el mapa.
@@ -295,6 +300,9 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
   void dispose() {
     ConnectivityService.instance.isOnline.removeListener(_alCambiarConexion);
     _positionStreamSub?.cancel();
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
+    _searchFocusNode.dispose();
+    _searchController.dispose();
     _sheetController.dispose();
     _mapController.dispose();
     super.dispose();
@@ -525,10 +533,14 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
     }
   }
 
-  List<SpotItem> get _filteredSpots {
-    List<SpotItem> list = List.of(_spots);
+  /// Lista completa de spots cargados en memoria
+  List<SpotItem> get _todosLosSpots => _spots;
 
-    // 1. Filtrado avanzado por tipo de spot seleccionado en el modal
+  /// Spots visibles resultantes al encadenar el filtro de categoría (_filtroActivo) y búsqueda en vivo (_textoBusqueda)
+  List<SpotItem> get _spotsVisibles {
+    List<SpotItem> list = List.of(_todosLosSpots);
+
+    // 1. Filtro de categoría (_filtroActivo): si está activo, filtra por Reventas (es_local == false), Puestos de comida o Bazares
     if (_filtroActivo != null) {
       switch (_filtroActivo!) {
         case FiltroSpotTipo.reventas:
@@ -565,22 +577,19 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       }
     }
 
-    // 2. Filtrado horizontal por chips de categoría
-    switch (_selectedCategory) {
-      case MarketCategory.todos:
-        break;
-      case MarketCategory.antojitos:
-        list = list.where((s) => s.category.toLowerCase().contains('antojitos') || s.type == SpotType.localBusiness).toList();
-        break;
-      case MarketCategory.bazar:
-        list = list.where((s) => s.category.toLowerCase().contains('bazar') || s.category.toLowerCase().contains('segunda') || s.type == SpotType.reseller).toList();
-        break;
-      case MarketCategory.abiertoAhora:
-        list = list.where((s) => s.isOpen).toList();
-        break;
-      case MarketCategory.favoritos:
-        list = list.where((s) => FavoritesService.instance.esFavorito(s.id)).toList();
-        break;
+    // 2. Filtro de búsqueda (_textoBusqueda): si _textoBusqueda.isNotEmpty, conserva únicamente los spots
+    // donde titulo, descripcion o direccion contengan _textoBusqueda.
+    if (_textoBusqueda.isNotEmpty) {
+      list = list.where((s) {
+        final titulo = (s['titulo'] ?? s.title).toString().toLowerCase();
+        final descripcion = (s['descripcion'] ?? s.description ?? '').toString().toLowerCase();
+        final direccion = (s['direccion'] ?? s.exactAddress ?? '').toString().toLowerCase();
+        final puntosEntrega = (s.meetingPoints?.join(' ') ?? '').toLowerCase();
+        return titulo.contains(_textoBusqueda) ||
+            descripcion.contains(_textoBusqueda) ||
+            direccion.contains(_textoBusqueda) ||
+            puntosEntrega.contains(_textoBusqueda);
+      }).toList();
     }
 
     // Ordenar automáticamente por distancia exacta a la ubicación del usuario (más cercanos primero)
@@ -593,6 +602,9 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
 
     return list;
   }
+
+  /// Alias para mantener compatibilidad con referencias previas
+  List<SpotItem> get _filteredSpots => _spotsVisibles;
 
   /// Al tocar un marcador, centra la cámara exactamente en el puesto y abre SpotPreviewModal con distancia exacta
   void _onSpotSelected(SpotItem spot) {
@@ -644,15 +656,6 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
         curve: Curves.easeOut,
       );
     }
-  }
-
-  /// Abre el perfil y, al volver, actualiza los spots por si hubo cambios
-  Future<void> _abrirPerfil() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(builder: (_) => const ProfileScreen()),
-    );
-    if (mounted) _cargarSpotsDesdeSupabase();
   }
 
   /// Recentra la cámara instantáneamente hacia la última coordenada conocida del usuario
@@ -762,7 +765,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                   ),
 
                   // Marcadores de puestos hiperlocales en San Luis Potosí
-                  ..._filteredSpots.where((s) => s.position != null).map((spot) {
+                  ..._spotsVisibles.where((s) => s.position != null).map((spot) {
                     final isBazar = spot.type == SpotType.reseller || spot.category.toLowerCase().contains('bazar');
                     final pinColor = isBazar ? secondaryColor : primaryColor;
                     final isSelected = _selectedSpot?.id == spot.id;
@@ -774,7 +777,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                       alignment: Alignment.topCenter,
                       child: _SpotTeardropMarker(
                         pinColor: pinColor,
-                        category: spot.category,
+                        category: spot.displayCategory,
                         title: spot.title,
                         isSelected: isSelected,
                         onTap: () => _onSpotSelected(spot),
@@ -821,12 +824,41 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            '¿Qué buscas en tu colonia?',
+                          child: TextField(
+                            controller: _searchController,
+                            focusNode: _searchFocusNode,
+                            onChanged: (valor) {
+                              setState(() => _textoBusqueda = valor.trim().toLowerCase());
+                            },
                             style: GoogleFonts.plusJakartaSans(
-                              color: textSecondary,
+                              color: textPrimary,
                               fontSize: 14.5,
                               fontWeight: FontWeight.w500,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: '¿Qué buscas en tu colonia?',
+                              hintStyle: GoogleFonts.plusJakartaSans(
+                                color: textSecondary,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              border: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.zero,
+                              suffixIcon: _textoBusqueda.isNotEmpty
+                                  ? IconButton(
+                                      icon: Icon(Icons.close, size: 18, color: textSecondary),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                                      splashRadius: 16,
+                                      onPressed: () {
+                                        _searchController.clear();
+                                        setState(() => _textoBusqueda = '');
+                                        _searchFocusNode.unfocus();
+                                      },
+                                    )
+                                  : null,
+                              suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
                             ),
                           ),
                         ),
@@ -896,89 +928,108 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
                         ),
-                        const SizedBox(width: 8),
-                        GestureDetector(
-                          onTap: _abrirPerfil,
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: primaryColor.withAlpha(25),
-                              border: Border.all(color: primaryColor, width: 1.5),
-                            ),
-                            child: Icon(
-                              Icons.person_rounded,
-                              color: primaryColor,
-                              size: 18,
-                            ),
-                          ),
-                        ),
                       ],
                     ),
                   ).animate().fadeIn(duration: 400.ms).slideY(begin: -0.2, end: 0),
 
-                  const SizedBox(height: 10),
-
-                  // Fila de chips de categorías filtrables
-                  SizedBox(
-                    height: 38,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      physics: const BouncingScrollPhysics(),
-                      children: [
-                        _buildCategoryFilterChip(
-                          label: '🔥 Todos',
-                          category: MarketCategory.todos,
-                          isSelected: _selectedCategory == MarketCategory.todos,
-                          primaryColor: primaryColor,
-                          surfaceColor: surfaceColor,
-                          textPrimary: textPrimary,
-                          isDark: isDark,
+                  // Lista flotante de resultados debajo de la barra de búsqueda
+                  if (_textoBusqueda.isNotEmpty && _searchFocusNode.hasFocus) ...[
+                    const SizedBox(height: 8),
+                    Material(
+                      elevation: 6,
+                      color: surfaceColor,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(
+                          color: isDark ? const Color(0xFF38342F) : const Color(0xFFEBE6DC),
+                          width: 1,
                         ),
-                        const SizedBox(width: 8),
-                        _buildCategoryFilterChip(
-                          label: '🍧 Antojitos',
-                          category: MarketCategory.antojitos,
-                          isSelected: _selectedCategory == MarketCategory.antojitos,
-                          primaryColor: primaryColor,
-                          surfaceColor: surfaceColor,
-                          textPrimary: textPrimary,
-                          isDark: isDark,
-                        ),
-                        const SizedBox(width: 8),
-                        _buildCategoryFilterChip(
-                          label: '👗 Bazar',
-                          category: MarketCategory.bazar,
-                          isSelected: _selectedCategory == MarketCategory.bazar,
-                          primaryColor: primaryColor,
-                          surfaceColor: surfaceColor,
-                          textPrimary: textPrimary,
-                          isDark: isDark,
-                        ),
-                        const SizedBox(width: 8),
-                        _buildCategoryFilterChip(
-                          label: '🟢 Abierto ahora',
-                          category: MarketCategory.abiertoAhora,
-                          isSelected: _selectedCategory == MarketCategory.abiertoAhora,
-                          primaryColor: primaryColor,
-                          surfaceColor: surfaceColor,
-                          textPrimary: textPrimary,
-                          isDark: isDark,
-                        ),
-                        const SizedBox(width: 8),
-                        _buildCategoryFilterChip(
-                          label: '❤️ Favoritos',
-                          category: MarketCategory.favoritos,
-                          isSelected: _selectedCategory == MarketCategory.favoritos,
-                          primaryColor: primaryColor,
-                          surfaceColor: surfaceColor,
-                          textPrimary: textPrimary,
-                          isDark: isDark,
-                        ),
-                      ],
-                    ),
-                  ).animate().fadeIn(delay: 150.ms, duration: 400.ms).slideY(begin: -0.1, end: 0),
+                      ),
+                      shadowColor: Colors.black.withAlpha(isDark ? 80 : 30),
+                      clipBehavior: Clip.antiAlias,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 280),
+                        child: _spotsVisibles.isEmpty
+                            ? Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.search_off_rounded, color: textSecondary, size: 22),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        "No se encontraron resultados para '$_textoBusqueda'",
+                                        style: GoogleFonts.plusJakartaSans(
+                                          fontSize: 14,
+                                          color: textSecondary,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : ListView.separated(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                shrinkWrap: true,
+                                itemCount: _spotsVisibles.take(5).length,
+                                separatorBuilder: (context, index) => Divider(
+                                  height: 1,
+                                  thickness: 0.8,
+                                  color: isDark ? const Color(0xFF38342F) : const Color(0xFFEBE6DC),
+                                ),
+                                itemBuilder: (context, index) {
+                                  final spot = _spotsVisibles[index];
+                                  return ListTile(
+                                    dense: true,
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                                    leading: ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: SizedBox(
+                                        width: 40,
+                                        height: 40,
+                                        child: (spot.imageUrl != null && spot.imageUrl!.isNotEmpty)
+                                            ? Image.network(
+                                                spot.imageUrl!,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (context, error, stackTrace) => _buildItemFallbackIcon(spot, isDark),
+                                              )
+                                            : _buildItemFallbackIcon(spot, isDark),
+                                      ),
+                                    ),
+                                    title: Text(
+                                      spot.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.rubik(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                        color: textPrimary,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      '${spot.isLocalBusiness ? "Puesto" : "Reventa"}${spot.price > 0 ? " • ${spot.formattedPrice}" : ""}',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 12,
+                                        color: textSecondary,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    onTap: () {
+                                      _searchFocusNode.unfocus();
+                                      final lat = double.tryParse(spot['latitud']?.toString() ?? '') ?? spot.position?.latitude;
+                                      final lng = double.tryParse(spot['longitud']?.toString() ?? '') ?? spot.position?.longitude;
+                                      if (lat != null && lng != null) {
+                                        _mapController.move(LatLng(lat, lng), 16.5);
+                                      }
+                                      _onSpotSelected(spot);
+                                    },
+                                  );
+                                },
+                              ),
+                      ),
+                    ).animate().fadeIn(duration: 200.ms).slideY(begin: -0.05, end: 0),
+                  ],
                 ],
               ),
             ),
@@ -987,7 +1038,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
           // Estado de la carga de spots: actualizando, datos guardados o error con reintento
           if (_isLoadingSpots || _errorCarga || SpotRepository.ultimaCargaDesdeCache)
             Positioned(
-              top: MediaQuery.of(context).padding.top + 104,
+              top: MediaQuery.of(context).padding.top + 64,
               left: 0,
               right: 0,
               child: Center(
@@ -1364,58 +1415,6 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
     );
   }
 
-  /// Chip individual de categoría con estilo cápsula
-  Widget _buildCategoryFilterChip({
-    required String label,
-    required MarketCategory category,
-    required bool isSelected,
-    required Color primaryColor,
-    required Color surfaceColor,
-    required Color textPrimary,
-    required bool isDark,
-  }) {
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          _selectedCategory = category;
-        });
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? primaryColor : surfaceColor,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected
-                ? primaryColor
-                : (isDark ? const Color(0xFF38342F) : const Color(0xFFEBE6DC)),
-            width: 1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: isSelected
-                  ? primaryColor.withAlpha(70)
-                  : Colors.black.withAlpha(isDark ? 40 : 12),
-              blurRadius: isSelected ? 8 : 4,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: GoogleFonts.plusJakartaSans(
-              color: isSelected ? Colors.white : textPrimary,
-              fontSize: 13,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   /// Botón flotante para alternar tema
   Widget _buildFloatingThemeButton(bool isDark, Color surfaceColor) {
     return Material(
@@ -1539,7 +1538,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(
-                          '${spot.category} • ${_formatExactDistance(spot)}',
+                          '${spot.displayCategory} • ${_formatExactDistance(spot)}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.plusJakartaSans(
@@ -1658,7 +1657,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${spot.category} • ${_formatExactDistance(spot)}',
+                    '${spot.displayCategory} • ${_formatExactDistance(spot)}',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 12,
                       color: textSecondary,
@@ -1693,9 +1692,9 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       color: isDark ? const Color(0xFF3A3631) : const Color(0xFFE5E0D8),
       child: Center(
         child: Text(
-          spot.category.toLowerCase().contains('bazar') || spot.type == SpotType.reseller
+          spot.displayCategory.toLowerCase().contains('bazar') || spot.type == SpotType.reseller
               ? '👗'
-              : (spot.title.toLowerCase().contains('elote') ? '🌽' : '🍧'),
+              : (spot.title.toLowerCase().contains('elote') ? '🌽' : '🏪'),
           style: const TextStyle(fontSize: 24),
         ),
       ),
@@ -1729,14 +1728,14 @@ class _SpotTeardropMarker extends StatelessWidget {
     final lowerTitle = title.toLowerCase();
     final lowerCategory = category.toLowerCase();
 
-    if (lowerCategory.contains('bazar') || lowerCategory.contains('segunda')) {
+    if (lowerCategory.contains('bazar') || lowerCategory.contains('segunda') || lowerCategory.contains('reventa')) {
       iconContent = Image.asset(
         'assets/images/logo.png',
         width: isSelected ? 18 : 15,
         height: isSelected ? 18 : 15,
         fit: BoxFit.contain,
         errorBuilder: (context, error, stackTrace) => Icon(
-          Icons.checkroom_rounded,
+          Icons.storefront_outlined,
           size: isSelected ? 16 : 13,
           color: pinColor,
         ),
@@ -1746,15 +1745,16 @@ class _SpotTeardropMarker extends StatelessWidget {
         '🌽',
         style: TextStyle(fontSize: isSelected ? 14 : 12),
       );
-    } else if (lowerTitle.contains('torta') || lowerTitle.contains('gordita')) {
+    } else if (lowerTitle.contains('torta') || lowerTitle.contains('gordita') || lowerTitle.contains('taco') || lowerCategory.contains('comida')) {
       iconContent = Text(
         '🌮',
         style: TextStyle(fontSize: isSelected ? 14 : 12),
       );
     } else {
-      iconContent = Text(
-        '🍧',
-        style: TextStyle(fontSize: isSelected ? 14 : 12),
+      iconContent = Icon(
+        Icons.storefront_rounded,
+        size: isSelected ? 16 : 13,
+        color: pinColor,
       );
     }
 

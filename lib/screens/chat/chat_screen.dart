@@ -9,6 +9,7 @@ import '../../main.dart' show supabase;
 import '../../models/spot_item.dart';
 import '../../services/chat_service.dart';
 import '../../services/rating_service.dart';
+import '../../services/reporte_service.dart';
 
 /// Pantalla de conversación en tiempo real entre comprador y vendedor para spotMarket
 /// basada en 'flutter_chat_ui' y 'flutter_chat_types' conectada a Supabase
@@ -65,6 +66,10 @@ class ChatScreen extends StatefulWidget {
   @visibleForTesting
   static Future<void> Function(dynamic claveChat)? mockMarcarLeidos;
 
+  /// Hook para pruebas unitarias de envío de reportes
+  @visibleForTesting
+  static Future<void> Function(Map<String, dynamic>)? mockEnviarReporte;
+
   const ChatScreen({
     super.key,
     this.claveSpot,
@@ -98,6 +103,18 @@ class _ChatScreenState extends State<ChatScreen> {
   String _vendedorNombre = 'Vendedor';
   String? _vendedorFotoUrl;
   String _vendedorRol = 'Vendedor';
+  String? _otroUsuarioId;
+
+  String get _otroUsuarioIdResuelto {
+    if (_otroUsuarioId != null && _otroUsuarioId!.isNotEmpty) {
+      return _otroUsuarioId!;
+    }
+    final sellerId = widget.claveVendedor?.toString().trim();
+    if (sellerId != null && sellerId.isNotEmpty && sellerId != _currentUser.id) {
+      return sellerId;
+    }
+    return 'usuario_reportado_local';
+  }
 
   /// Usuario autenticado actual en formato 'types.User'
   types.User get _currentUser {
@@ -408,28 +425,41 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     }
 
-    // Si el usuario actual es el vendedor, consultar los datos del comprador
-    if (_claveChat != null && widget.claveVendedor?.toString() == _currentUser.id && ChatService.isSupabaseInitialized) {
+    // Consultar detalles de la sala (comprador y vendedor) para asociar el otro participante
+    if (_claveChat != null && ChatService.isSupabaseInitialized) {
       try {
         final chatDetails = await supabase
             .from('chat')
             .select('''
               clave_comprador,
+              clave_vendedor,
               comprador:usuario!chat_clave_comprador_fkey(nombre_usuario, foto_perfil)
             ''')
             .eq('clave_chat', _claveChat)
             .maybeSingle();
 
-        if (chatDetails != null && chatDetails['comprador'] != null && mounted) {
-          final comp = chatDetails['comprador'] as Map<String, dynamic>;
-          setState(() {
-            _vendedorNombre = widget.vendedorNombre ?? comp['nombre_usuario']?.toString() ?? _vendedorNombre;
-            _vendedorFotoUrl = widget.vendedorFotoUrl ?? comp['foto_perfil']?.toString() ?? _vendedorFotoUrl;
-            _vendedorRol = widget.vendedorRol ?? 'Comprador';
-          });
+        if (chatDetails != null) {
+          final compId = chatDetails['clave_comprador']?.toString();
+          final vendId = chatDetails['clave_vendedor']?.toString();
+          _otroUsuarioId = (_currentUser.id == vendId) ? compId : vendId;
+
+          if (widget.claveVendedor?.toString() == _currentUser.id &&
+              chatDetails['comprador'] != null &&
+              mounted) {
+            final comp = chatDetails['comprador'] as Map<String, dynamic>;
+            setState(() {
+              _vendedorNombre = widget.vendedorNombre ??
+                  comp['nombre_usuario']?.toString() ??
+                  _vendedorNombre;
+              _vendedorFotoUrl = widget.vendedorFotoUrl ??
+                  comp['foto_perfil']?.toString() ??
+                  _vendedorFotoUrl;
+              _vendedorRol = widget.vendedorRol ?? 'Comprador';
+            });
+          }
         }
       } catch (e) {
-        debugPrint('Nota al consultar comprador de la conversación: $e');
+        debugPrint('Nota al consultar detalles de la conversación: $e');
       }
     }
   }
@@ -821,6 +851,236 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  /// Abre el diálogo modal para reportar la conversación a moderación
+  Future<void> _mostrarDialogoReporte() async {
+    final motivos = [
+      'Posible estafa',
+      'Lenguaje ofensivo o acoso',
+      'Spam o publicidad engañosa',
+      'Producto prohibido',
+    ];
+
+    String motivoSeleccionado = motivos[0];
+    final detallesController = TextEditingController();
+    bool enviando = false;
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dialogBg = isDark ? const Color(0xFF24211D) : Colors.white;
+    final textPrimary = isDark ? Colors.white : const Color(0xFF1F2937);
+    final textSecondary = isDark ? Colors.white70 : const Color(0xFF6B7280);
+    const orangePrimary = Color(0xFFF05A24);
+
+    final resultado = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            backgroundColor: dialogBg,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            title: Row(
+              children: [
+                const Icon(Icons.flag_outlined, color: orangePrimary, size: 24),
+                const SizedBox(width: 8),
+                Text(
+                  'Reportar conversación',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: textPrimary,
+                  ),
+                ),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Selecciona el motivo del reporte:',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  RadioGroup<String>(
+                    groupValue: motivoSeleccionado,
+                    onChanged: (val) {
+                      if (val != null) {
+                        setDialogState(() {
+                          motivoSeleccionado = val;
+                        });
+                      }
+                    },
+                    child: Column(
+                      children: motivos.map((m) {
+                        final isSel = motivoSeleccionado == m;
+                        return InkWell(
+                          onTap: () {
+                            setDialogState(() {
+                              motivoSeleccionado = m;
+                            });
+                          },
+                          borderRadius: BorderRadius.circular(10),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              children: [
+                                Radio<String>(
+                                  value: m,
+                                  activeColor: orangePrimary,
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    m,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 13.5,
+                                      fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                      color: textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: detallesController,
+                    maxLines: 3,
+                    style: TextStyle(color: textPrimary, fontSize: 13),
+                    decoration: InputDecoration(
+                      labelText: 'Detalles adicionales (opcional)',
+                      labelStyle: TextStyle(color: textSecondary, fontSize: 13),
+                      hintText: 'Describe brevemente lo ocurrido...',
+                      hintStyle: TextStyle(color: textSecondary.withValues(alpha: 0.6), fontSize: 12.5),
+                      filled: true,
+                      fillColor: isDark ? const Color(0xFF1B1917) : const Color(0xFFF9FAFB),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: isDark ? const Color(0xFF383530) : const Color(0xFFE5E7EB),
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(
+                          color: isDark ? const Color(0xFF383530) : const Color(0xFFE5E7EB),
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: orangePrimary, width: 1.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: enviando ? null : () => Navigator.pop(dialogCtx, false),
+                child: Text(
+                  'Cancelar',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w600,
+                    color: textSecondary,
+                  ),
+                ),
+              ),
+              ElevatedButton(
+                onPressed: enviando
+                    ? null
+                    : () async {
+                        setDialogState(() => enviando = true);
+                        final chatRoomId = widget.claveChat ?? _claveChat;
+                        final reportePayload = {
+                          'clave_chat': chatRoomId,
+                          'clave_reportante': _currentUser.id,
+                          'clave_reportado': _otroUsuarioIdResuelto,
+                          'motivo': motivoSeleccionado,
+                          'detalles': detallesController.text.trim(),
+                          'estado': 'pendiente',
+                        };
+
+                        try {
+                          if (ChatScreen.mockEnviarReporte != null) {
+                            await ChatScreen.mockEnviarReporte!(reportePayload);
+                          } else if (ChatService.isSupabaseInitialized) {
+                            await supabase.from('reporte').insert(reportePayload);
+                          } else {
+                            await ReporteService.crearReporte(
+                              claveChat: chatRoomId,
+                              claveReportante: _currentUser.id,
+                              claveReportado: _otroUsuarioIdResuelto,
+                              motivo: motivoSeleccionado,
+                              detalles: detallesController.text.trim(),
+                            );
+                          }
+                          if (context.mounted) {
+                            Navigator.pop(dialogCtx, true);
+                          }
+                        } catch (e) {
+                          debugPrint('Error al enviar reporte: $e');
+                          setDialogState(() => enviando = false);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Error al enviar reporte: $e'),
+                                backgroundColor: Colors.redAccent,
+                              ),
+                            );
+                          }
+                        }
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: orangePrimary,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                ),
+                child: enviando
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : Text(
+                        'Enviar reporte',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (resultado == true && mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Reporte enviado a moderación. Gracias por ayudar a mantener segura la comunidad.',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: const Color(0xFF1B7F4B),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+    }
+  }
+
   /// Cabecera personalizada con avatar, indicador verde activo y acciones
   Widget _buildCustomAppBar({
     required bool isDark,
@@ -946,10 +1206,39 @@ class _ChatScreenState extends State<ChatScreen> {
             icon: Icon(Icons.search_rounded, color: textPrimary, size: 22),
             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
           ),
-          IconButton(
-            onPressed: () {},
-            icon: Icon(Icons.more_horiz_rounded, color: textPrimary, size: 22),
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          PopupMenuButton<String>(
+            icon: Icon(Icons.more_vert_rounded, color: textPrimary, size: 22),
+            tooltip: 'Más opciones',
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            color: surfaceBg,
+            elevation: 4,
+            onSelected: (value) {
+              if (value == 'reportar') {
+                _mostrarDialogoReporte();
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem<String>(
+                value: 'reportar',
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.flag_outlined, color: Colors.redAccent, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Reportar conversación',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),

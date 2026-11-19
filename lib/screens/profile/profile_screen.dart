@@ -12,6 +12,7 @@ import '../../services/rating_service.dart';
 import '../../services/spot_service.dart';
 import '../../services/user_service.dart';
 import '../auth/login_screen.dart';
+import '../admin/panel_moderacion_screen.dart';
 import '../business/local_form_screen.dart';
 import '../spots/add_spot_screen.dart';
 import 'editar_perfil_screen.dart';
@@ -677,6 +678,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               );
                             }(),
 
+                            if (_profile?.esAdmin == true) ...[
+                              const SizedBox(height: 10),
+                              _buildSettingsTile(
+                                icon: Icons.shield_outlined,
+                                title: 'Panel de moderación',
+                                cardBg: cardBg,
+                                borderColor: borderColor,
+                                textPrimary: textPrimary,
+                                iconColor: const Color(0xFFD81B60),
+                                isDark: isDark,
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => PanelModeracionScreen(
+                                        usuarioActual: _profile,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+
                             const SizedBox(height: 10),
                             _buildSettingsTile(
                               icon: Icons.logout_rounded,
@@ -703,7 +727,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       // 6. BARRA DE NAVEGACIÓN INFERIOR UNIFICADA
       bottomNavigationBar: AppBottomNavBar(
-        currentIndex: 4,
+        currentIndex: 2,
         onSpotAdded: (_) => _cargarDatos(),
       ),
     );
@@ -891,7 +915,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       textColor = isDark ? const Color(0xFFF48FB1) : const Color(0xFFD81B60);
     } else if (roleLower.contains('local') ||
         roleLower.contains('comercio') ||
-        roleLower.contains('negocio')) {
+        roleLower.contains('negocio') ||
+        roleLower.contains('vendedor') ||
+        roleLower.contains('puesto')) {
       bgColor = isDark ? const Color(0xFF143021) : const Color(0xFFE8F5E9);
       borderColor = isDark ? const Color(0xFF1B5E20) : const Color(0xFFC8E6C9);
       textColor = isDark ? const Color(0xFF81C784) : const Color(0xFF1B7F4B);
@@ -1057,9 +1083,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               : '—'
         : ratingValue.toStringAsFixed(1);
     final activeCount = _userSpots
-        .where((s) =>
-            (s['activo'] ?? s['Activo']) == true &&
-            (s['es_local'] ?? s['Es_local']) != true)
+        .where((s) => (s['activo'] ?? s['Activo']) == true)
         .length;
     final memberYear = _profile != null
         ? _profile!.fechaRegistro.year.toString()
@@ -1267,6 +1291,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (mounted) _mostrarMensaje(error);
       return false;
     }
+
+    final esLocal = spot['es_local'] ?? spot['Es_local'];
+    if (esLocal == true && mounted) {
+      if (_localPuesto != null && _spotId(_localPuesto!).toString() == id) {
+        setState(() {
+          _localPuesto = null;
+          BusinessModeController.instance.setPuestoActivo(null);
+          BusinessModeController.instance.setModoPuesto(false);
+        });
+        if (SpotService.isSupabaseInitialized &&
+            SpotService.client.auth.currentUser != null) {
+          await UserService.sincronizarRolVendedor(
+            usuarioId: SpotService.client.auth.currentUser!.id,
+            tienePuesto: false,
+          );
+        }
+      }
+    }
+
     return true;
   }
 
@@ -1277,6 +1320,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _userSpots = _userSpots
           .where((s) => _spotId(s).toString() != id)
           .toList();
+      final esLocal = spot['es_local'] ?? spot['Es_local'];
+      if (esLocal == true &&
+          _localPuesto != null &&
+          _spotId(_localPuesto!).toString() == id) {
+        _localPuesto = null;
+        BusinessModeController.instance.setPuestoActivo(null);
+        BusinessModeController.instance.setModoPuesto(false);
+      }
     });
     _mostrarMensaje('Publicación eliminada.');
   }
@@ -1290,12 +1341,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required bool isDark,
     required Color primaryColor,
   }) {
-    final personalSpots = _userSpots.where((s) {
-      final esLocal = s['es_local'] ?? s['Es_local'];
-      return esLocal != true;
-    }).toList();
+    final misSpots = _userSpots;
 
-    if (personalSpots.isEmpty) {
+    if (misSpots.isEmpty) {
       return Container(
         margin: const EdgeInsets.symmetric(horizontal: 20),
         padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
@@ -1375,7 +1423,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Desliza hacia la izquierda para eliminar una publicación',
+            'Desliza hacia la izquierda o presiona el ícono para eliminar',
             style: GoogleFonts.plusJakartaSans(
               fontSize: 12,
               fontWeight: FontWeight.w500,
@@ -1383,7 +1431,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          for (final spot in personalSpots)
+          for (final spot in misSpots)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Dismissible(
@@ -1426,6 +1474,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         spot['foto_url'] ?? spot['Foto_url'],
                       ),
                   activo: (spot['activo'] ?? spot['Activo']) == true,
+                  esLocal: (spot['es_local'] ?? spot['Es_local']) == true,
+                  onDelete: () async {
+                    final borrado = await _confirmarEliminacion(spot);
+                    if (borrado && mounted) {
+                      _quitarDeLista(spot);
+                    }
+                  },
                   cardBg: cardBg,
                   borderColor: borderColor,
                   textPrimary: textPrimary,
@@ -1446,6 +1501,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required String price,
     required String? imageUrl,
     required bool activo,
+    required bool esLocal,
+    required VoidCallback onDelete,
     required Color cardBg,
     required Color borderColor,
     required Color textPrimary,
@@ -1539,18 +1596,50 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  activo ? 'Activo' : 'Inactivo',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: activo ? const Color(0xFF1B7F4B) : textSecondary,
-                  ),
+                Row(
+                  children: [
+                    Text(
+                      activo ? 'Activo' : 'Inactivo',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: activo ? const Color(0xFF1B7F4B) : textSecondary,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: esLocal
+                            ? (isDark ? const Color(0xFF143021) : const Color(0xFFE8F5E9))
+                            : (isDark ? const Color(0xFF2A2015) : const Color(0xFFFFF3E0)),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        esLocal ? 'Puesto' : 'Reventa',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: esLocal
+                              ? (isDark ? const Color(0xFF81C784) : const Color(0xFF1B7F4B))
+                              : primaryColor,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-          Icon(Icons.chevron_left_rounded, color: textSecondary, size: 22),
+          IconButton(
+            icon: Icon(
+              Icons.delete_outline_rounded,
+              color: isDark ? Colors.red.shade300 : Colors.redAccent,
+              size: 22,
+            ),
+            tooltip: 'Eliminar spot',
+            onPressed: onDelete,
+          ),
         ],
       ),
     );

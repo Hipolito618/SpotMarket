@@ -25,6 +25,19 @@ class UserProfileData {
     required this.fechaRegistro,
   });
 
+  /// Rol 3: Administrador
+  bool get esAdmin => rolNombre.toLowerCase().contains('admin');
+
+  /// Rol 2: Vendedor / Local
+  bool get esVendedor =>
+      rolNombre.toLowerCase().contains('vendedor') ||
+      rolNombre.toLowerCase().contains('local') ||
+      rolNombre.toLowerCase().contains('comercio') ||
+      rolNombre.toLowerCase().contains('negocio');
+
+  /// Rol 1: Vecino (Comprador estándar)
+  bool get esVecino => !esAdmin && !esVendedor;
+
   factory UserProfileData.fromMap(Map<String, dynamic> map, {String? defaultEmail}) {
     // 1. Extraer nombre de rol desde la relación 'rol(*)' o 'Rol(*)'
     String rol = 'Vecino';
@@ -156,9 +169,9 @@ class UserService {
     try {
       final response = await client
           .from('spot')
-          .select('*, foto_url, foto_spot(*)')
+          .select('clave_spot, titulo, precio, foto_url, activo, es_local')
           .eq('clave_usuario', currentUser.id)
-          .order('fecha_publicacion', ascending: false);
+          .order('clave_spot', ascending: false);
 
       final list = response as List<dynamic>;
       return list.map((item) => Map<String, dynamic>.from(item as Map)).toList();
@@ -227,6 +240,17 @@ class UserService {
     try {
       await SpotRepository.eliminarSpot(claveSpot);
       await LocalCache.guardarSpotsPropios(restantes);
+      try {
+        final cacheActivos = await LocalCache.leerSpotsActivos();
+        if (cacheActivos.isNotEmpty) {
+          final filtrados = cacheActivos
+              .where((s) => s.id != claveSpot.toString())
+              .toList();
+          await LocalCache.guardarSpotsActivos(filtrados);
+        }
+      } catch (e) {
+        debugPrint('Nota al actualizar caché de spots activos: $e');
+      }
       return null;
     } catch (e) {
       debugPrint('Error al eliminar la publicación: $e');
@@ -248,9 +272,9 @@ class UserService {
       ) async {
     final response = await client
         .from('spot')
-        .select('*, foto_url, foto_spot(*)')
+        .select('clave_spot, titulo, precio, foto_url, activo, es_local')
         .eq('clave_usuario', usuarioId)
-        .order('fecha_publicacion', ascending: false);
+        .order('clave_spot', ascending: false);
 
     final list = response as List<dynamic>;
     return list.map((item) => Map<String, dynamic>.from(item as Map)).toList();
@@ -279,6 +303,42 @@ class UserService {
       DateTime.tryParse((mapa['fechaRegistro'] ?? '').toString()) ??
           DateTime.now(),
     );
+  }
+
+  /// Sincroniza el rol del usuario (Rol 2: Vendedor vs Rol 1: Vecino) respetando Administrador (Rol 3)
+  static Future<void> sincronizarRolVendedor({
+    required String usuarioId,
+    required bool tienePuesto,
+  }) async {
+    if (!SpotService.isSupabaseInitialized) return;
+    try {
+      // 1. Consultar rol actual para nunca degradar Administrador
+      final userRow = await client
+          .from('usuario')
+          .select('clave_rol, rol(nombre_rol)')
+          .eq('clave_usuario', usuarioId)
+          .maybeSingle();
+
+      final currentRole = userRow?['rol']?['nombre_rol']?.toString().toLowerCase() ?? '';
+      if (currentRole.contains('admin')) {
+        return; // Conservar rol de Administrador intacto
+      }
+
+      final rolBuscado = tienePuesto ? 'Vendedor' : 'Vecino';
+      final rolRow = await client
+          .from('rol')
+          .select('clave_rol')
+          .ilike('nombre_rol', '%$rolBuscado%')
+          .maybeSingle();
+
+      final claveRol = rolRow?['clave_rol'] ?? (tienePuesto ? 2 : 1);
+      await client
+          .from('usuario')
+          .update({'clave_rol': claveRol})
+          .eq('clave_usuario', usuarioId);
+    } catch (e) {
+      debugPrint('Nota al sincronizar rol de usuario: $e');
+    }
   }
 
   /// Cierra la sesión activa en Supabase Auth

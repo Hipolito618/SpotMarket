@@ -7,16 +7,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:spot_market/core/controllers/business_mode_controller.dart';
+import 'package:spot_market/screens/admin/panel_moderacion_screen.dart';
 import 'package:spot_market/screens/business/agregar_menu_screen.dart';
 import 'package:spot_market/screens/business/local_form_screen.dart';
+import 'package:spot_market/screens/chat/chat_screen.dart';
 import 'package:spot_market/screens/chat/chats_list_screen.dart';
 import 'package:spot_market/screens/home/map_home_screen.dart';
 import 'package:spot_market/screens/profile/editar_perfil_screen.dart';
 import 'package:spot_market/screens/profile/profile_screen.dart';
 import 'package:spot_market/services/chat_service.dart';
 import 'package:spot_market/services/local_service.dart';
+import 'package:spot_market/services/reporte_service.dart';
 import 'package:spot_market/services/user_service.dart';
 import 'package:spot_market/widgets/filtrar_spots_bottom_sheet.dart';
+import 'package:spot_market/widgets/spot_preview_modal.dart';
 
 void main() {
   setUpAll(() {
@@ -40,6 +44,8 @@ void main() {
     EditarPerfilScreen.mockPickImage = null;
     EditarPerfilScreen.mockGuardarPerfil = null;
     EditarPerfilScreen.mockActualizarPassword = null;
+    ChatScreen.mockEnviarReporte = null;
+    ReporteService.resetMemory();
   });
 
   tearDown(() {
@@ -55,6 +61,8 @@ void main() {
     EditarPerfilScreen.mockPickImage = null;
     EditarPerfilScreen.mockGuardarPerfil = null;
     EditarPerfilScreen.mockActualizarPassword = null;
+    ChatScreen.mockEnviarReporte = null;
+    ReporteService.resetMemory();
   });
 
   group('AgregarMenuScreen Widget Tests', () {
@@ -521,6 +529,90 @@ void main() {
       expect(find.text('Chamarra Vintage 90s'), findsOneWidget);
       expect(find.text('\$350'), findsOneWidget);
       expect(find.byType(Image), findsWidgets);
+    });
+
+    testWidgets('ProfileScreen displays ALL user spots (both reventa and local businesses) with badges and deletion dialog', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      UserService.mockObtenerPerfil = () async => UserProfileData(
+        id: 'test-user-all-spots',
+        nombre: 'Comerciante y Vecino',
+        correo: 'usuario@test.com',
+        rolNombre: 'Vendedor',
+        reputacion: 5.0,
+        fechaRegistro: DateTime(2025, 5, 1),
+      );
+
+      final userSpotsMock = [
+        {
+          'clave_spot': 'spot-reventa-1',
+          'titulo': 'Bicicleta de montaña',
+          'precio': 1200.0,
+          'es_local': false,
+          'activo': true,
+          'foto_url': 'https://example.com/bici.jpg',
+        },
+        {
+          'clave_spot': 'spot-local-2',
+          'titulo': 'Tacos El Paisa',
+          'precio': 45.0,
+          'es_local': true,
+          'activo': true,
+          'foto_url': 'https://example.com/tacos.jpg',
+        },
+        {
+          'clave_spot': 'spot-inactivo-3',
+          'titulo': 'Lámpara de noche',
+          'precio': 150.0,
+          'es_local': false,
+          'activo': false,
+          'foto_url': 'https://example.com/lampara.jpg',
+        },
+      ];
+
+      UserService.mockObtenerSpots = () async => List.from(userSpotsMock);
+      LocalService.mockObtenerLocal = (userId) async => null;
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ProfileScreen(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verificar que se muestren TODOS los spots (reventa, local y el inactivo)
+      expect(find.text('Bicicleta de montaña'), findsOneWidget);
+      expect(find.text('Tacos El Paisa'), findsOneWidget);
+      expect(find.text('Lámpara de noche'), findsOneWidget);
+
+      // Verificar badges de Tipo
+      expect(find.text('Reventa'), findsNWidgets(2));
+      expect(find.text('Puesto'), findsOneWidget);
+
+      // Verificar estados
+      expect(find.text('Activo'), findsNWidgets(2));
+      expect(find.text('Inactivo'), findsOneWidget);
+
+      // Presionar el botón de eliminar del primer spot
+      final deleteButtons = find.byIcon(Icons.delete_outline_rounded);
+      expect(deleteButtons, findsWidgets);
+
+      await tester.tap(deleteButtons.first);
+      await tester.pumpAndSettle();
+
+      // Debe aparecer el diálogo de confirmación
+      expect(find.text('¿Eliminar publicación?'), findsOneWidget);
+      expect(find.text('Eliminar'), findsOneWidget);
+      expect(find.text('Cancelar'), findsOneWidget);
+
+      // Cancelar
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bicicleta de montaña'), findsOneWidget);
     });
   });
 
@@ -1068,6 +1160,65 @@ void main() {
       expect(find.text('Filtrar spots'), findsNothing);
     });
 
+    testWidgets('MapHomeScreen search bar is real TextField, filters in vivo and shows floating results', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: MapHomeScreen(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+
+      // 1. Verify TextField exists and is enabled
+      final textFieldFinder = find.byType(TextField);
+      expect(textFieldFinder, findsOneWidget);
+      final textField = tester.widget<TextField>(textFieldFinder);
+      expect(textField.enabled, isNot(false));
+      expect(textField.readOnly, isFalse);
+      expect(textField.decoration?.hintText, '¿Qué buscas en tu colonia?');
+
+      // 2. Type "elotes" into search field
+      await tester.enterText(textFieldFinder, 'elotes');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 3. Verify close button appears
+      expect(find.byIcon(Icons.close), findsOneWidget);
+
+      // 4. Verify floating results card appears with matching spot
+      expect(find.text('Elotes y Esquites El Chino'), findsAtLeastNWidgets(1));
+
+      // 5. Tap on the search result
+      await tester.tap(find.text('Elotes y Esquites El Chino').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // 6. Verify modal is opened for the selected spot
+      expect(find.byType(SpotPreviewModal), findsOneWidget);
+
+      // Close modal
+      Navigator.of(tester.element(find.byType(SpotPreviewModal))).pop();
+      await tester.pumpAndSettle();
+
+      // 7. Test empty search query state
+      await tester.enterText(textFieldFinder, 'xyznoexiste');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text("No se encontraron resultados para 'xyznoexiste'"), findsOneWidget);
+
+      // 8. Tap close icon to clear search
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Verify search is cleared and all spots restored
+      expect(find.text("No se encontraron resultados para 'xyznoexiste'"), findsNothing);
+    });
+
     testWidgets('LocalFormScreen renders Tipo de puesto selector and sets clave_categoria: 2 for Bazar', (tester) async {
       tester.view.physicalSize = const Size(800, 1400);
       tester.view.devicePixelRatio = 1.0;
@@ -1090,13 +1241,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Check that "Tipo de puesto" is rendered with Comida and Bazar chips
+      // Check that "Tipo de puesto" is rendered with Puesto de comida and Bazar cards
       expect(find.text('Tipo de puesto'), findsOneWidget);
-      expect(find.text('🍔 Comida'), findsOneWidget);
-      expect(find.text('🛍️ Bazar'), findsOneWidget);
+      expect(find.text('Puesto de comida'), findsOneWidget);
+      expect(find.text('Bazar'), findsOneWidget);
 
       // Select Bazar
-      await tester.tap(find.text('🛍️ Bazar'));
+      await tester.tap(find.text('Bazar'));
       await tester.pumpAndSettle();
 
       // Fill in name and address
@@ -1112,6 +1263,261 @@ void main() {
       expect(savedLocalData, isNotNull);
       expect(savedLocalData!['tipo_puesto'], equals('Bazar'));
       expect(savedLocalData!['clave_categoria'], equals(2));
+    });
+  });
+
+  group('Reportes de Chat, Rol 3 (Administrador) y Panel de Moderación Tests', () {
+    testWidgets('ChatScreen shows option Reportar conversación, opens modal with 4 motives, optional details, and submits report', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      Map<String, dynamic>? enviado;
+      ChatScreen.mockEnviarReporte = (payload) async {
+        enviado = payload;
+      };
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ChatScreen(
+            claveChat: 'chat_test_report_123',
+            claveVendedor: 'vendedor_reportado_id',
+            vendedorNombre: 'Vendedor Sospechoso',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap 3-dots popup menu
+      final popupMenu = find.byType(PopupMenuButton<String>);
+      expect(popupMenu, findsOneWidget);
+      await tester.tap(popupMenu);
+      await tester.pumpAndSettle();
+
+      // Expect "Reportar conversación" option with flag icon
+      expect(find.text('Reportar conversación'), findsOneWidget);
+      expect(find.byIcon(Icons.flag_outlined), findsOneWidget);
+
+      // Tap "Reportar conversación"
+      await tester.tap(find.text('Reportar conversación'));
+      await tester.pumpAndSettle();
+
+      // Expect dialog with title and 4 motives
+      expect(find.text('Selecciona el motivo del reporte:'), findsOneWidget);
+      expect(find.text('Posible estafa'), findsOneWidget);
+      expect(find.text('Lenguaje ofensivo o acoso'), findsOneWidget);
+      expect(find.text('Spam o publicidad engañosa'), findsOneWidget);
+      expect(find.text('Producto prohibido'), findsOneWidget);
+      expect(find.text('Detalles adicionales (opcional)'), findsOneWidget);
+      expect(find.text('Cancelar'), findsOneWidget);
+      expect(find.text('Enviar reporte'), findsOneWidget);
+
+      // Select "Spam o publicidad engañosa"
+      await tester.tap(find.text('Spam o publicidad engañosa'));
+      await tester.pumpAndSettle();
+
+      // Enter optional details
+      final detailsField = find.widgetWithText(TextField, 'Detalles adicionales (opcional)');
+      await tester.enterText(detailsField, 'Envía enlaces sospechosos');
+      await tester.pumpAndSettle();
+
+      // Tap "Enviar reporte"
+      await tester.tap(find.text('Enviar reporte'));
+      await tester.pumpAndSettle();
+
+      // Verify payload
+      expect(enviado, isNotNull);
+      expect(enviado!['clave_chat'], equals('chat_test_report_123'));
+      expect(enviado!['motivo'], equals('Spam o publicidad engañosa'));
+      expect(enviado!['detalles'], equals('Envía enlaces sospechosos'));
+      expect(enviado!['estado'], equals('pendiente'));
+
+      // Verify SnackBar feedback
+      expect(
+        find.text('Reporte enviado a moderación. Gracias por ayudar a mantener segura la comunidad.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('ProfileScreen does not display Panel de moderación for regular Vecino', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      UserService.mockObtenerPerfil = () async => UserProfileData(
+        id: 'usr_vecino_test',
+        nombre: 'Vecino Normal',
+        correo: 'vecino@spotmarket.com',
+        rolNombre: 'Vecino',
+        reputacion: 5.0,
+        fechaRegistro: DateTime(2026, 1, 1),
+      );
+      UserService.mockObtenerSpots = () async => [];
+
+      await tester.pumpWidget(
+        const MaterialApp(home: ProfileScreen()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Vecino'), findsOneWidget);
+      expect(find.text('Panel de moderación'), findsNothing);
+    });
+
+    testWidgets('ProfileScreen displays Panel de moderación for Administrador and navigates to PanelModeracionScreen', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      UserService.mockObtenerPerfil = () async => UserProfileData(
+        id: 'usr_admin_test',
+        nombre: 'Admin SpotMarket',
+        correo: 'admin@spotmarket.com',
+        rolNombre: 'Administrador',
+        reputacion: 5.0,
+        fechaRegistro: DateTime(2026, 1, 1),
+      );
+      UserService.mockObtenerSpots = () async => [];
+
+      await tester.pumpWidget(
+        const MaterialApp(home: ProfileScreen()),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Administrador'), findsOneWidget);
+      expect(find.text('Panel de moderación'), findsOneWidget);
+
+      // Tap Panel de moderación
+      await tester.ensureVisible(find.text('Panel de moderación'));
+      await tester.tap(find.text('Panel de moderación'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PanelModeracionScreen), findsOneWidget);
+    });
+
+    testWidgets('PanelModeracionScreen displays access denied for non-admin user', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PanelModeracionScreen(
+            usuarioActual: UserProfileData(
+              id: 'usr_non_admin',
+              nombre: 'Vecino',
+              correo: 'vecino@spotmarket.com',
+              rolNombre: 'Vecino',
+              reputacion: 4.5,
+              fechaRegistro: DateTime(2026, 1, 1),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Acceso denegado'), findsOneWidget);
+      expect(find.text('Volver a mi perfil'), findsOneWidget);
+    });
+
+    testWidgets('PanelModeracionScreen displays reports, metrics, filter chips, and allows resolving reports for admin', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final mockList = [
+        {
+          'clave_reporte': 'rep_1',
+          'clave_chat': 'chat_1',
+          'clave_reportante': 'usr_1',
+          'clave_reportado': 'usr_2',
+          'motivo': 'Posible estafa',
+          'detalles': 'No entregó el producto',
+          'estado': 'pendiente',
+          'fecha_reporte': DateTime.now().toUtc().toIso8601String(),
+          'reportante': {
+            'clave_usuario': 'usr_1',
+            'nombre_usuario': 'Comprador Afectado',
+          },
+          'reportado': {
+            'clave_usuario': 'usr_2',
+            'nombre_usuario': 'Vendedor Reportado',
+          },
+          'chat': {
+            'clave_chat': 'chat_1',
+            'clave_spot': 'spot_1',
+            'spot': {'titulo': 'Bicicleta de montaña'},
+          },
+        },
+        {
+          'clave_reporte': 'rep_2',
+          'clave_chat': 'chat_2',
+          'clave_reportante': 'usr_3',
+          'clave_reportado': 'usr_4',
+          'motivo': 'Lenguaje ofensivo o acoso',
+          'detalles': 'Insultos en el chat',
+          'estado': 'resuelto',
+          'fecha_reporte': DateTime.now().toUtc().toIso8601String(),
+          'reportante': {
+            'clave_usuario': 'usr_3',
+            'nombre_usuario': 'Usuario 3',
+          },
+          'reportado': {
+            'clave_usuario': 'usr_4',
+            'nombre_usuario': 'Usuario 4',
+          },
+        },
+      ];
+
+      ReporteService.mockObtenerReportes = ({estado}) async => mockList;
+
+      dynamic resolvedClave;
+      String? resolvedNuevoEstado;
+      ReporteService.mockActualizarEstado = (clave, nuevoEstado) async {
+        resolvedClave = clave;
+        resolvedNuevoEstado = nuevoEstado;
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PanelModeracionScreen(
+            usuarioActual: UserProfileData(
+              id: 'admin_id',
+              nombre: 'Admin General',
+              correo: 'admin@spotmarket.com',
+              rolNombre: 'Administrador',
+              reputacion: 5.0,
+              fechaRegistro: DateTime(2026, 1, 1),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Panel de Moderación'), findsOneWidget);
+      expect(find.text('ADMIN'), findsOneWidget);
+      expect(find.text('Total'), findsOneWidget);
+      expect(find.text('Pendientes'), findsWidgets);
+      expect(find.text('Resueltos'), findsWidgets);
+
+      // Check report item
+      expect(find.text('Posible estafa'), findsOneWidget);
+      expect(find.text('Comprador Afectado'), findsOneWidget);
+      expect(find.text('Vendedor Reportado'), findsOneWidget);
+      expect(find.text('No entregó el producto'), findsOneWidget);
+
+      // Tap "Resolver"
+      expect(find.text('Resolver'), findsOneWidget);
+      await tester.tap(find.text('Resolver'));
+      await tester.pumpAndSettle();
+
+      expect(resolvedClave, equals('rep_1'));
+      expect(resolvedNuevoEstado, equals('resuelto'));
+      expect(find.text('Reporte marcado como resuelto.'), findsOneWidget);
     });
   });
 }

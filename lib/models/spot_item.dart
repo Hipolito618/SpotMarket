@@ -55,6 +55,56 @@ class SpotItem {
 
   /// Indica si es un vendedor particular / segunda mano
   bool get isReseller => type == SpotType.reseller;
+
+  /// Nombre limpio y representativo de la categoría (evita defaults 'Antojitos' en favor de la categoría real, 'Puesto' o 'Reventa')
+  String get displayCategory {
+    final catTrim = category.trim();
+    if (catTrim.isNotEmpty && catTrim.toLowerCase() != 'antojitos') {
+      return catTrim;
+    }
+    return isLocalBusiness ? 'Puesto' : 'Reventa';
+  }
+
+  /// Coordenadas de latitud y longitud directas
+  double? get latitud => position?.latitude;
+  double? get longitud => position?.longitude;
+
+  /// Acceso estilo mapa para compatibilidad con consultas y columnas de public.spot
+  dynamic operator [](String key) {
+    switch (key.toLowerCase()) {
+      case 'latitud':
+      case 'latitude':
+      case 'lat':
+        return position?.latitude;
+      case 'longitud':
+      case 'longitude':
+      case 'lng':
+        return position?.longitude;
+      case 'titulo':
+      case 'title':
+        return title;
+      case 'descripcion':
+      case 'description':
+        return description;
+      case 'direccion':
+      case 'direccion_exacta':
+      case 'address':
+        return exactAddress;
+      case 'foto_url':
+      case 'imageurl':
+        return imageUrl;
+      case 'precio':
+      case 'price':
+        return price;
+      case 'es_local':
+        return isLocalBusiness;
+      case 'clave_spot':
+      case 'id':
+        return id;
+      default:
+        return null;
+    }
+  }
   /// Crea una copia de este SpotItem con valores modificados
   SpotItem copyWith({
     String? id,

@@ -139,7 +139,7 @@ void main() {
       expect(find.text('Seller • spotMarket'), findsOneWidget);
       expect(find.byIcon(Icons.chevron_left_rounded), findsOneWidget);
       expect(find.byIcon(Icons.search_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.more_horiz_rounded), findsOneWidget);
+      expect(find.byType(PopupMenuButton<String>), findsOneWidget);
 
       // Banner de contexto
       expect(find.text('Vintage Jacket'), findsOneWidget);
@@ -692,7 +692,7 @@ void main() {
       ChatService.resetLocalData();
     });
 
-    testWidgets('AppBottomNavBar renders all 5 items with chat bubble icon', (WidgetTester tester) async {
+    testWidgets('AppBottomNavBar renders 4 essential items with chat bubble icon', (WidgetTester tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -704,7 +704,7 @@ void main() {
 
       // Verify items
       expect(find.byIcon(Icons.map_rounded), findsOneWidget); // active
-      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.search_rounded), findsNothing);
       expect(find.byIcon(Icons.add_rounded), findsOneWidget);
       expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget); // inactive
       expect(find.byIcon(Icons.person_outline_rounded), findsOneWidget);

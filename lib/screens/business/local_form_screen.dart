@@ -447,6 +447,50 @@ class _LocalFormScreenState extends State<LocalFormScreen> {
                 ),
               ),
 
+              const SizedBox(height: 16),
+
+              // Sección: Tipo de puesto (Puesto de comida vs Bazar)
+              Text(
+                'Tipo de puesto',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildTipoPuestoCard(
+                      titulo: 'Puesto de comida',
+                      subtitulo: 'Antojitos, bebidas y comida',
+                      icono: Icons.restaurant,
+                      isSelected: _tipoPuesto == 'Puesto de comida',
+                      isDark: isDark,
+                      orangePrimary: orangePrimary,
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                      onTap: () => setState(() => _tipoPuesto = 'Puesto de comida'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildTipoPuestoCard(
+                      titulo: 'Bazar',
+                      subtitulo: 'Ropa, accesorios y artículos',
+                      icono: Icons.storefront_outlined,
+                      isSelected: _tipoPuesto == 'Bazar',
+                      isDark: isDark,
+                      orangePrimary: orangePrimary,
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                      onTap: () => setState(() => _tipoPuesto = 'Bazar'),
+                    ),
+                  ),
+                ],
+              ),
+
               const SizedBox(height: 14),
 
               // Tarjeta: Dirección con botón "Mapa"
@@ -618,42 +662,6 @@ class _LocalFormScreenState extends State<LocalFormScreen> {
 
               const SizedBox(height: 18),
 
-              // Selector: Tipo de puesto (Puesto de comida / Bazar)
-              Text(
-                'Tipo de puesto',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: textPrimary,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  _buildTipoPuestoChip(
-                    label: '🍔 Comida',
-                    isSelected: _tipoPuesto == 'Puesto de comida',
-                    orangePrimary: orangePrimary,
-                    cardBg: cardBg,
-                    borderColor: borderColor,
-                    textPrimary: textPrimary,
-                    onTap: () => setState(() => _tipoPuesto = 'Puesto de comida'),
-                  ),
-                  const SizedBox(width: 10),
-                  _buildTipoPuestoChip(
-                    label: '🛍️ Bazar',
-                    isSelected: _tipoPuesto == 'Bazar',
-                    orangePrimary: orangePrimary,
-                    cardBg: cardBg,
-                    borderColor: borderColor,
-                    textPrimary: textPrimary,
-                    onTap: () => setState(() => _tipoPuesto = 'Bazar'),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 18),
-
               // Selector: Rango de precios
               Text(
                 'Rango de precios',
@@ -804,44 +812,108 @@ class _LocalFormScreenState extends State<LocalFormScreen> {
     );
   }
 
-  Widget _buildTipoPuestoChip({
-    required String label,
+  Widget _buildTipoPuestoCard({
+    required String titulo,
+    required String subtitulo,
+    required IconData icono,
     required bool isSelected,
+    required bool isDark,
     required Color orangePrimary,
-    required Color cardBg,
-    required Color borderColor,
     required Color textPrimary,
+    required Color textSecondary,
     required VoidCallback onTap,
   }) {
-    final unselectedBorder = Theme.of(context).brightness == Brightness.dark
-        ? borderColor
-        : const Color(0xFFE5E7EB);
-    final unselectedText = Theme.of(context).brightness == Brightness.dark
-        ? const Color(0xFFA8A39A)
-        : const Color(0xFF6B7280);
+    final cardBg = isSelected
+        ? (isDark ? const Color(0xFF2E241E) : const Color(0xFFFFF3EE))
+        : (isDark ? const Color(0xFF22201D) : const Color(0xFFF4F5F7));
 
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: isSelected ? orangePrimary : cardBg,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isSelected ? orangePrimary : unselectedBorder,
-              width: 1,
-            ),
+    final cardBorder = isSelected
+        ? const Color(0xFFF05A24)
+        : (isDark ? const Color(0xFF3A3631) : const Color(0xFFE5E7EB));
+
+    final iconBg = isSelected
+        ? (isDark ? const Color(0xFF3E2F26) : const Color(0xFFFFE4D6))
+        : (isDark ? const Color(0xFF2D2A26) : const Color(0xFFE5E7EB));
+
+    final iconColor = isSelected
+        ? const Color(0xFFF05A24)
+        : (isDark ? const Color(0xFFA8A39A) : const Color(0xFF6B7280));
+
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: cardBorder,
+            width: isSelected ? 1.5 : 1.0,
           ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: isSelected ? Colors.white : unselectedText,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: iconBg,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    icono,
+                    color: iconColor,
+                    size: 20,
+                  ),
+                ),
+                Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isSelected ? orangePrimary : Colors.transparent,
+                    border: isSelected
+                        ? null
+                        : Border.all(
+                            color: isDark ? const Color(0xFF5A554E) : const Color(0xFFD1D5DB),
+                            width: 1.5,
+                          ),
+                  ),
+                  child: isSelected
+                      ? const Icon(
+                          Icons.check,
+                          size: 13,
+                          color: Colors.white,
+                        )
+                      : null,
+                ),
+              ],
             ),
-          ),
+            const SizedBox(height: 10),
+            Text(
+              titulo,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: textPrimary,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              subtitulo,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: textSecondary,
+                height: 1.25,
+              ),
+            ),
+          ],
         ),
       ),
     );

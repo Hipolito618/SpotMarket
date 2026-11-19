@@ -45,8 +45,12 @@ class SpotRepository {
     final cliente = SpotService.client;
 
     // Se eliminan primero las tablas dependientes por si no hay borrado en cascada.
-    for (final tabla in const ['foto_spot', 'comida', 'bazar', 'reventa']) {
-      await cliente.from(tabla).delete().eq('clave_spot', claveSpot);
+    for (final tabla in const ['foto_spot', 'comida', 'bazar', 'reventa', 'producto_menu']) {
+      try {
+        await cliente.from(tabla).delete().eq('clave_spot', claveSpot);
+      } catch (e) {
+        debugPrint('Nota al eliminar dependientes en $tabla para spot $claveSpot: $e');
+      }
     }
 
     final eliminados = await cliente

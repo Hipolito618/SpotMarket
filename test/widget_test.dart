@@ -91,12 +91,13 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: MapHomeScreen()));
     await tester.pump(const Duration(milliseconds: 800));
 
-    // Verify search bar and category chips
+    // Verify search bar, filter button, and that redundant horizontal chips are removed
     expect(find.text('¿Qué buscas en tu colonia?'), findsOneWidget);
-    expect(find.text('🔥 Todos'), findsOneWidget);
-    expect(find.text('🍧 Antojitos'), findsOneWidget);
-    expect(find.text('👗 Bazar'), findsOneWidget);
-    expect(find.text('🟢 Abierto ahora'), findsOneWidget);
+    expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
+    expect(find.text('🔥 Todos'), findsNothing);
+    expect(find.text('🍧 Antojitos'), findsNothing);
+    expect(find.text('👗 Bazar'), findsNothing);
+    expect(find.text('🟢 Abierto ahora'), findsNothing);
 
     // Verify floating "+ Vender" button
     expect(find.text('Vender'), findsOneWidget);
@@ -200,7 +201,7 @@ void main() {
   );
 
   testWidgets(
-    'AddSpotScreen renders and dynamically toggles fields based on sale type',
+    'AddSpotScreen is exclusive to Reventa and does not show Bazar or Puesto de comida',
     (WidgetTester tester) async {
       SpotItem? returnedSpot;
 
@@ -228,14 +229,15 @@ void main() {
       await tester.tap(find.text('Abrir'));
       await tester.pumpAndSettle();
 
-      // Verify title and main elements
+      // Verify title and Reventa badge
       expect(find.text('Agregar punto al mapa'), findsOneWidget);
-      expect(find.text('Tipo de venta'), findsOneWidget);
-      expect(find.text('Bazar'), findsOneWidget);
-      expect(find.text('Puesto de\ncomida'), findsOneWidget);
-      expect(find.text('Reventa'), findsOneWidget);
+      expect(find.text('Reventa — Artículo entre usuarios'), findsOneWidget);
 
-      // Initial selected type is Reventa: check Reventa specific fields
+      // Verify Bazar and Puesto de comida options are removed from AddSpotScreen
+      expect(find.text('Bazar'), findsNothing);
+      expect(find.text('Puesto de\ncomida'), findsNothing);
+
+      // Check Reventa specific fields
       expect(find.text('Puntos de entrega (puntos medios)'), findsOneWidget);
       expect(
         find.text(
@@ -244,52 +246,26 @@ void main() {
         findsOneWidget,
       );
 
-      // Switch to 'Puesto de comida'
-      await tester.tap(find.text('Puesto de\ncomida'));
-      await tester.pumpAndSettle();
-
-      // Check Puesto de comida specific fields
-      expect(find.text('Dirección exacta del local o puesto'), findsOneWidget);
-      expect(find.text('Configuración especial'), findsOneWidget);
-      expect(find.text('¿Tiene envíos / a domicilio?'), findsOneWidget);
-
-      // Toggle switch for delivery
-      await tester.ensureVisible(find.byType(Switch));
-      await tester.tap(find.byType(Switch));
-      await tester.pumpAndSettle();
-
-      // Fill fields and submit
-      await tester.ensureVisible(
-        find.widgetWithText(
-          TextFormField,
-          'ej. Calle Morelos #105, frente a la tienda',
-        ),
-      );
+      // Fill meeting points and description
       await tester.enterText(
-        find.widgetWithText(
-          TextFormField,
-          'ej. Calle Morelos #105, frente a la tienda',
-        ),
-        'Calle Hidalgo 300, Centro',
-      );
-      await tester.ensureVisible(
-        find.widgetWithText(TextFormField, '¿Qué vendes o ofreces?'),
+        find.widgetWithText(TextFormField, 'Ingresa puntos medios (ej. OXXO Glorieta, Kiosco)'),
+        'Kiosco de la Alameda',
       );
       await tester.enterText(
         find.widgetWithText(TextFormField, '¿Qué vendes o ofreces?'),
-        'Gorditas de Morales con guisado casero',
+        'Chamarra noventera vintage talla M',
       );
 
       // Tap "Publicar en el mapa"
       await tester.tap(find.text('Publicar en el mapa'));
       await tester.pumpAndSettle();
 
-      // Check that spot was returned
+      // Check that spot was returned as reseller / reventa
       expect(returnedSpot, isNotNull);
-      expect(returnedSpot!.title, 'Gorditas de Morales con guisado casero');
-      expect(returnedSpot!.category, 'Antojitos');
-      expect(returnedSpot!.exactAddress, 'Calle Hidalgo 300, Centro');
-      expect(returnedSpot!.hasDelivery, isTrue);
+      expect(returnedSpot!.title, 'Chamarra noventera vintage talla M');
+      expect(returnedSpot!.category, 'Segunda mano');
+      expect(returnedSpot!.type, SpotType.reseller);
+      expect(returnedSpot!.meetingPoints, contains('Kiosco de la Alameda'));
     },
   );
 
@@ -979,9 +955,9 @@ void main() {
         expect(find.byIcon(Icons.storefront_outlined), findsOneWidget);
         expect(find.byIcon(Icons.verified_user_outlined), findsNothing);
 
-        // 6. Bottom Navigation Bar
+        // 6. Bottom Navigation Bar (elementos esenciales: Mapa, +, Chat, Perfil)
         expect(find.byIcon(Icons.map_outlined), findsOneWidget);
-        expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+        expect(find.byIcon(Icons.search_rounded), findsNothing);
         expect(find.byIcon(Icons.add_rounded), findsOneWidget);
         expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
         expect(find.byIcon(Icons.person_rounded), findsOneWidget);
@@ -1176,7 +1152,7 @@ void main() {
 
         // Validar formato de email inválido
         await tester.enterText(
-          find.widgetWithText(TextFormField, 'ej. Gerardo Hipólito'),
+          find.byType(TextFormField).at(0),
           'Juan Pérez',
         );
         await tester.enterText(
@@ -1241,7 +1217,7 @@ void main() {
 
         // Completar campos correctamente
         await tester.enterText(
-          find.widgetWithText(TextFormField, 'ej. Gerardo Hipólito'),
+          find.byType(TextFormField).at(0),
           'María del Carmen',
         );
         await tester.enterText(
@@ -1296,7 +1272,7 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.enterText(
-          find.widgetWithText(TextFormField, 'ej. Gerardo Hipólito'),
+          find.byType(TextFormField).at(0),
           'Pedro',
         );
         await tester.enterText(

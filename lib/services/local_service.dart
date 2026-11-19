@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/controllers/business_mode_controller.dart';
 import 'spot_service.dart';
+import 'user_service.dart';
 
 /// Servicio responsable de gestionar el ciclo de vida de los locales comerciales ("puestos"),
 /// su menú de productos ('producto_menu') y el almacenamiento de fotos en el bucket 'locales'.
@@ -189,6 +190,14 @@ class LocalService {
     final currentUser = client.auth.currentUser;
     final userId = currentUser?.id ?? '00000000-0000-0000-0000-000000000000';
 
+    // Resolver clave_categoria consultando en public.categoria
+    dynamic claveCategoria = localData['clave_categoria'];
+    if (claveCategoria == null) {
+      final tipoPuesto = (localData['tipo_puesto'] ?? 'Puesto de comida').toString();
+      final catQuery = tipoPuesto.toLowerCase().contains('bazar') ? 'bazar' : 'comida';
+      claveCategoria = await SpotService.obtenerClaveCategoria(catQuery);
+    }
+
     if (localExistente == null) {
       // --- MODO CREACIÓN ---
       final insertSpotData = <String, dynamic>{
@@ -204,7 +213,7 @@ class LocalService {
         'es_local': true,
         'activo': true,
         'precio': itemsProcesados.isNotEmpty ? itemsProcesados.first['precio'] : 0.0,
-        'clave_categoria': localData['clave_categoria'] ?? (localData['tipo_puesto'] == 'Bazar' ? 2 : 1),
+        'clave_categoria': claveCategoria,
       };
 
       final spotResp = await client
@@ -247,6 +256,9 @@ class LocalService {
         'producto_menu': itemsProcesados,
       };
 
+      // Sincronizar Rol 2 (Vendedor) en Supabase para el usuario que crea el puesto
+      await UserService.sincronizarRolVendedor(usuarioId: userId, tienePuesto: true);
+
       _localMemoryPuesto = localCreado;
       BusinessModeController.instance.setPuestoActivo(localCreado);
       return localCreado;
@@ -263,7 +275,9 @@ class LocalService {
         'precio_envio': localData['precio_envio'],
         'rango_precios': localData['rango_precios'] ?? localExistente['rango_precios'],
         'foto_url':? fotoPrincipalUrl,
+        'es_local': true,
         'activo': true,
+        'clave_categoria': claveCategoria,
       };
 
       await client.from('spot').update(updateSpotData).eq('clave_spot', claveSpot);

@@ -180,7 +180,8 @@ class SpotService {
 
         final esLocalBool = (row['es_local'] ?? row['Es_local']) == true;
         SpotType spotType = esLocalBool ? SpotType.localBusiness : SpotType.reseller;
-        String category = categoriaNombre.isNotEmpty ? categoriaNombre : (esLocalBool ? 'Comercio Local' : 'Segunda mano');
+        final defaultCategory = esLocalBool ? 'Puesto' : 'Reventa';
+        String category = categoriaNombre.isNotEmpty ? categoriaNombre : defaultCategory;
         String? exactAddress;
         List<String>? meetingPoints;
         bool hasDelivery = false;
@@ -189,13 +190,13 @@ class SpotService {
 
         if (comidaData != null || categoryId == 1) {
           spotType = SpotType.localBusiness;
-          if (categoriaNombre.isEmpty) category = 'Antojitos';
+          if (categoriaNombre.isEmpty) category = esLocalBool ? 'Puesto' : 'Reventa';
           exactAddress = (comidaData?['direccion_exacta'] ?? comidaData?['Direccion_exacta'])?.toString();
           hasDelivery = (comidaData?['tiene_envio'] ?? comidaData?['Tiene_envio'] ?? false) == true;
           deliveryCost = (comidaData?['costo_envio'] ?? comidaData?['Costo_envio'])?.toString();
         } else if (bazarData != null || categoryId == 2) {
           spotType = SpotType.localBusiness;
-          if (categoriaNombre.isEmpty) category = 'Bazar';
+          if (categoriaNombre.isEmpty) category = esLocalBool ? 'Puesto' : 'Reventa';
           exactAddress = (bazarData?['direccion_exacta'] ?? bazarData?['Direccion_exacta'])?.toString();
           final horario = (bazarData?['horario'] ?? bazarData?['Horario'])?.toString();
           if (horario != null && horario.isNotEmpty) {
@@ -203,7 +204,7 @@ class SpotService {
           }
         } else if (reventaData != null || categoryId == 3) {
           spotType = SpotType.reseller;
-          if (categoriaNombre.isEmpty) category = 'Segunda mano';
+          if (categoriaNombre.isEmpty) category = 'Reventa';
           final zona = (reventaData?['zona_referencia'] ?? reventaData?['Zona_referencia'])?.toString();
           if (zona != null && zona.isNotEmpty) {
             meetingPoints = zona.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
@@ -307,10 +308,9 @@ class SpotService {
     if (!isSupabaseInitialized) {
       debugPrint('Supabase no está inicializado (modo test o respaldo). Creando Spot local.');
       final isReseller = tipo.toLowerCase().contains('reventa') || tipo.toLowerCase().contains('segunda');
-      final resolvedCategory = categoriaNombre ??
-          (isReseller
-              ? 'Segunda mano'
-              : (tipo.toLowerCase().contains('comida') ? 'Antojitos' : 'Bazar'));
+      final resolvedCategory = (categoriaNombre != null && categoriaNombre.isNotEmpty)
+          ? categoriaNombre
+          : (isReseller ? 'Reventa' : 'Puesto');
 
       return SpotItem(
         id: 'spot_local_${DateTime.now().millisecondsSinceEpoch}',
@@ -407,10 +407,9 @@ class SpotService {
 
     // Instanciar y retornar el SpotItem publicado
     final isReseller = tipoNormalizado.contains('reventa') || tipoNormalizado.contains('segunda');
-    final resolvedCategory = categoriaNombre ??
-        (isReseller
-            ? 'Segunda mano'
-            : (tipoNormalizado.contains('comida') ? 'Antojitos' : 'Bazar'));
+    final resolvedCategory = (categoriaNombre != null && categoriaNombre.isNotEmpty)
+        ? categoriaNombre
+        : (isReseller ? 'Reventa' : 'Puesto');
 
     return SpotItem(
       id: claveSpot.toString(),
@@ -432,6 +431,10 @@ class SpotService {
       sellerId: userId.toString(),
     );
   }
+
+  /// Consulta la tabla 'categoria' para encontrar la clave adecuada públicamente
+  static Future<dynamic> obtenerClaveCategoria(String tipoOcategoria) =>
+      _obtenerClaveCategoria(tipoOcategoria);
 
   /// Consulta la tabla 'categoria' para encontrar la clave adecuada
   static Future<dynamic> _obtenerClaveCategoria(String tipoOcategoria) async {

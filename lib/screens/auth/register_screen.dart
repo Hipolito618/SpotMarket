@@ -254,7 +254,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         textInputAction: TextInputAction.next,
                         textCapitalization: TextCapitalization.words,
                         decoration: _buildInputDecoration(
-                          hintText: 'ej. Gerardo Hipólito',
+                          hintText: 'ej. Perenganito',
                           icon: Icons.person_outline_rounded,
                           iconColor: greyIconColor,
                           hintColor: textSecondary,

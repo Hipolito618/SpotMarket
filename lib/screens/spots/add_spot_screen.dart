@@ -40,18 +40,13 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
   // Estado de carga durante la persistencia en Supabase
   bool _isPublishing = false;
 
-  // Tipo de venta activo (por defecto Reventa como en la captura de modo claro)
-  SaleType _selectedType = SaleType.reseller;
+  // Tipo de venta activo (exclusivo Reventa)
+  final SaleType _selectedType = SaleType.reseller;
 
   // Controladores de texto
   final TextEditingController _meetingPointsController = TextEditingController();
-  final TextEditingController _exactAddressController = TextEditingController();
   final TextEditingController _descriptionController = TextEditingController();
-  final TextEditingController _deliveryCostController = TextEditingController();
   final TextEditingController _priceController = TextEditingController();
-
-  // Configuración especial para Puesto de comida
-  bool _hasDelivery = false;
 
   // Ubicación seleccionada en el mapa interactivo
   late LatLng _selectedLocation;
@@ -81,9 +76,7 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
   void dispose() {
     _miniMapController.dispose();
     _meetingPointsController.dispose();
-    _exactAddressController.dispose();
     _descriptionController.dispose();
-    _deliveryCostController.dispose();
     _priceController.dispose();
     super.dispose();
   }
@@ -97,11 +90,6 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
       case SaleType.reseller:
         return isDark ? AppColors.darkPrimary : AppColors.lightPrimary;
     }
-  }
-
-  Color _getActiveCardBg(SaleType type, bool isDark) {
-    final baseColor = _getAccentColor(type, isDark);
-    return baseColor.withAlpha(isDark ? 36 : 22);
   }
 
   /// Abre la galería para seleccionar una o varias imágenes locales
@@ -217,18 +205,6 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
       return;
     }
 
-    if (!isReseller && _exactAddressController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Por favor indica la dirección exacta del puesto o local.'),
-          backgroundColor: AppColors.lightPrimary,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      );
-      return;
-    }
-
     if (_descriptionController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -250,19 +226,12 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
       title = '${title.substring(0, 57)}...';
     }
     if (title.isEmpty) {
-      title = _selectedType == SaleType.food
-          ? 'Puesto de comida'
-          : (_selectedType == SaleType.bazar ? 'Bazar de colonia' : 'Reventa de artículos');
+      title = 'Reventa de artículos';
     }
 
-    // 5. Resolver categoría y tipo
-    final String category = _selectedType == SaleType.food
-        ? 'Antojitos'
-        : (_selectedType == SaleType.bazar ? 'Bazar' : 'Segunda mano');
-
-    final String tipoStr = _selectedType == SaleType.food
-        ? 'comida'
-        : (_selectedType == SaleType.bazar ? 'bazar' : 'reventa');
+    // 5. Publicación exclusiva de Reventa
+    const String category = 'Segunda mano';
+    const String tipoStr = 'reventa';
 
     setState(() {
       _isPublishing = true;
@@ -283,14 +252,12 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
           tipo: tipoStr,
           categoriaNombre: category,
           descripcion: _descriptionController.text.trim(),
-          direccionExacta: !isReseller ? _exactAddressController.text.trim() : null,
-          tieneEnvio: _selectedType == SaleType.food ? _hasDelivery : null,
-          costoEnvio: (_selectedType == SaleType.food && _hasDelivery)
-              ? _deliveryCostController.text.trim()
-              : null,
-          horario: _selectedType == SaleType.bazar ? '10:00 - 18:00' : null,
+          direccionExacta: null,
+          tieneEnvio: null,
+          costoEnvio: null,
+          horario: null,
           radioAprox: 300.0,
-          zonaReferencia: isReseller ? _meetingPointsController.text.trim() : null,
+          zonaReferencia: _meetingPointsController.text.trim(),
           fotosPaths: _selectedFiles.map((f) => f.path).toList(),
         ),
         List.of(_selectedFiles),
@@ -416,159 +383,96 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // --- 1. TIPO DE VENTA ---
-                      Text(
-                        'Tipo de venta',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: textPrimary,
+                      // --- 1. TIPO DE VENTA (BADGE FIJO DE REVENTA) ---
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF2D2A26) : const Color(0xFFFFF3EE),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark ? const Color(0xFF3A3631) : const Color(0xFFFFDCD0),
+                            width: 1.2,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _buildSaleTypeCard(
-                              type: SaleType.bazar,
-                              title: 'Bazar',
-                              isSelected: _selectedType == SaleType.bazar,
-                              isDark: isDark,
-                              surfaceBg: surfaceBg,
-                              borderColor: borderColor,
-                              textPrimary: textPrimary,
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: activeColor.withAlpha(isDark ? 50 : 25),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                Icons.inventory_2_outlined,
+                                size: 20,
+                                color: activeColor,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _buildSaleTypeCard(
-                              type: SaleType.food,
-                              title: 'Puesto de\ncomida',
-                              isSelected: _selectedType == SaleType.food,
-                              isDark: isDark,
-                              surfaceBg: surfaceBg,
-                              borderColor: borderColor,
-                              textPrimary: textPrimary,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Reventa — Artículo entre usuarios',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark ? textPrimary : const Color(0xFFD04416),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Publicación personal de artículos de segunda mano',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 12,
+                                      color: textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _buildSaleTypeCard(
-                              type: SaleType.reseller,
-                              title: 'Reventa',
-                              isSelected: _selectedType == SaleType.reseller,
-                              isDark: isDark,
-                              surfaceBg: surfaceBg,
-                              borderColor: borderColor,
-                              textPrimary: textPrimary,
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
 
                       const SizedBox(height: 22),
 
-                      // --- 2. CAMPOS DINÁMICOS SEGÚN TIPO ---
-                      if (_selectedType == SaleType.reseller) ...[
-                        // Sección Reventa: Puntos de entrega
-                        Text(
-                          'Puntos de entrega (puntos medios)',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: textPrimary,
-                          ),
+                      // --- 2. CAMPOS DE REVENTA: PUNTOS DE ENTREGA ---
+                      Text(
+                        'Puntos de entrega (puntos medios)',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: textPrimary,
                         ),
-                        const SizedBox(height: 8),
-                        _buildCustomTextField(
-                          controller: _meetingPointsController,
-                          hintText: 'Ingresa puntos medios (ej. OXXO Glorieta, Kiosco)',
-                          inputBg: inputBg,
-                          borderColor: borderColor,
-                          activeColor: activeColor,
-                          textPrimary: textPrimary,
-                          textSecondary: textSecondary,
-                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildCustomTextField(
+                        controller: _meetingPointsController,
+                        hintText: 'Ingresa puntos medios (ej. OXXO Glorieta, Kiosco)',
+                        inputBg: inputBg,
+                        borderColor: borderColor,
+                        activeColor: activeColor,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                      ),
 
-                        const SizedBox(height: 14),
+                      const SizedBox(height: 14),
 
-                        // Selector interactivo de mapa con círculo de zona (~300m)
-                        _buildInteractiveMapSelector(
-                          isDark: isDark,
-                          isReseller: true,
-                          activeColor: activeColor,
-                          textPrimary: textPrimary,
-                          textSecondary: textSecondary,
-                        ),
+                      // Selector interactivo de mapa con círculo de zona (~300m)
+                      _buildInteractiveMapSelector(
+                        isDark: isDark,
+                        isReseller: true,
+                        activeColor: activeColor,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                      ),
 
-                        const SizedBox(height: 12),
+                      const SizedBox(height: 12),
 
-                        // Cuadro informativo de seguridad amarillo
-                        _buildSecurityAlertBanner(isDark),
-                      ] else ...[
-                        // Sección Bazar o Puesto de comida: Dirección exacta
-                        Text(
-                          'Ubicación',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: textPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Dirección exacta del local o puesto',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: textSecondary,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        _buildCustomTextField(
-                          controller: _exactAddressController,
-                          hintText: 'ej. Calle Morelos #105, frente a la tienda',
-                          inputBg: inputBg,
-                          borderColor: borderColor,
-                          activeColor: activeColor,
-                          textPrimary: textPrimary,
-                          textSecondary: textSecondary,
-                        ),
-
-                        const SizedBox(height: 14),
-
-                        // Selector interactivo de mapa con pin exacto
-                        _buildInteractiveMapSelector(
-                          isDark: isDark,
-                          isReseller: false,
-                          activeColor: activeColor,
-                          textPrimary: textPrimary,
-                          textSecondary: textSecondary,
-                        ),
-
-                        // Sección adicional para Puesto de comida: Configuración especial
-                        if (_selectedType == SaleType.food) ...[
-                          const SizedBox(height: 20),
-                          Text(
-                            'Configuración especial',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          _buildFoodDeliverySection(
-                            isDark: isDark,
-                            surfaceBg: surfaceBg,
-                            borderColor: borderColor,
-                            textPrimary: textPrimary,
-                            textSecondary: textSecondary,
-                            activeColor: activeColor,
-                            inputBg: inputBg,
-                          ),
-                        ],
-                      ],
+                      // Cuadro informativo de seguridad amarillo
+                      _buildSecurityAlertBanner(isDark),
 
                       const SizedBox(height: 22),
 
@@ -704,112 +608,6 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
         ),
       ),
     );
-  }
-
-  /// Tarjeta individual del selector de tipo de venta
-  Widget _buildSaleTypeCard({
-    required SaleType type,
-    required String title,
-    required bool isSelected,
-    required bool isDark,
-    required Color surfaceBg,
-    required Color borderColor,
-    required Color textPrimary,
-  }) {
-    final accentColor = _getAccentColor(type, isDark);
-    final cardBg = isSelected ? _getActiveCardBg(type, isDark) : surfaceBg;
-
-    return InkWell(
-      onTap: () {
-        setState(() {
-          _selectedType = type;
-        });
-      },
-      borderRadius: BorderRadius.circular(16),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        height: 104,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-        decoration: BoxDecoration(
-          color: cardBg,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected ? accentColor : borderColor,
-            width: isSelected ? 2.0 : 1.0,
-          ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: accentColor.withAlpha(isDark ? 50 : 30),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ]
-              : null,
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _buildTypeIcon(type, isSelected ? accentColor : (isDark ? Colors.white70 : Colors.black87)),
-            const SizedBox(height: 8),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                color: isSelected ? accentColor : textPrimary,
-                height: 1.15,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Icono estilizado según el tipo de venta
-  Widget _buildTypeIcon(SaleType type, Color color) {
-    switch (type) {
-      case SaleType.bazar:
-        return SizedBox(
-          width: 34,
-          height: 34,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Positioned(
-                top: 0,
-                child: Icon(Icons.checkroom_rounded, size: 20, color: color),
-              ),
-              Positioned(
-                bottom: 1,
-                child: Icon(Icons.inventory_2_outlined, size: 22, color: color),
-              ),
-            ],
-          ),
-        );
-      case SaleType.food:
-        return const SizedBox(
-          width: 34,
-          height: 34,
-          child: Center(
-            child: Text(
-              '🌮',
-              style: TextStyle(fontSize: 24),
-            ),
-          ),
-        );
-      case SaleType.reseller:
-        return SizedBox(
-          width: 34,
-          height: 34,
-          child: Center(
-            child: Icon(Icons.handshake_rounded, size: 28, color: color),
-          ),
-        );
-    }
   }
 
   /// Campo de texto genérico con bordes redondeados y estilo cápsula
@@ -1407,81 +1205,6 @@ class _AddSpotScreenState extends State<AddSpotScreen> {
               ),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  /// Sección de configuración especial exclusiva para Puesto de comida
-  Widget _buildFoodDeliverySection({
-    required bool isDark,
-    required Color surfaceBg,
-    required Color borderColor,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color activeColor,
-    required Color inputBg,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: surfaceBg,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: borderColor, width: 1),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '¿Tiene envíos / a domicilio?',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Costo del (opcional)',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Switch(
-                value: _hasDelivery,
-                activeThumbColor: activeColor,
-                activeTrackColor: activeColor.withAlpha(120),
-                onChanged: (val) {
-                  setState(() {
-                    _hasDelivery = val;
-                  });
-                },
-              ),
-            ],
-          ),
-          if (_hasDelivery) ...[
-            const SizedBox(height: 12),
-            _buildCustomTextField(
-              controller: _deliveryCostController,
-              hintText: 'ej. \$20 en la colonia / Sin costo desde \$150',
-              inputBg: inputBg,
-              borderColor: borderColor,
-              activeColor: activeColor,
-              textPrimary: textPrimary,
-              textSecondary: textSecondary,
-            ),
-          ],
         ],
       ),
     );

@@ -379,7 +379,7 @@ class _SpotPreviewModalState extends State<SpotPreviewModal> {
                         children: [
                           // Categoría
                           Text(
-                            spot.category.toUpperCase(),
+                            spot.displayCategory.toUpperCase(),
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,

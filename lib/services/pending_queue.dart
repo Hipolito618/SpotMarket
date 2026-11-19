@@ -106,10 +106,9 @@ class PendingSpot {
     final tipoMinusculas = tipo.toLowerCase();
     final esReventa =
         tipoMinusculas.contains('reventa') || tipoMinusculas.contains('segunda');
-    final categoria = categoriaNombre ??
-        (esReventa
-            ? 'Segunda mano'
-            : (tipoMinusculas.contains('comida') ? 'Antojitos' : 'Bazar'));
+    final categoria = (categoriaNombre != null && categoriaNombre!.isNotEmpty)
+        ? categoriaNombre!
+        : (esReventa ? 'Reventa' : 'Puesto');
     final zona = zonaReferencia;
 
     return SpotItem(
