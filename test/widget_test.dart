@@ -119,6 +119,11 @@ void main() {
   testWidgets(
     'SpotPreviewModal renders correctly for localBusiness and reseller',
     (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       RatingService.mockGetSpotSummary = (_) async =>
           const RatingSummary(average: 4.5, count: 2);
       RatingService.mockGetSpotReviews = (_, spotTitle) async => [
@@ -174,7 +179,7 @@ void main() {
       await tester.tap(find.text('Cómo llegar'));
       await tester.pump();
       expect(
-        find.text('Abriendo ruta hacia Calle Jalapa 124, esq. Álvaro Obregón'),
+        find.text('Calculando ruta...'),
         findsOneWidget,
       );
 
@@ -1378,11 +1383,11 @@ void main() {
 
         // Ingresar credenciales válidas
         await tester.enterText(
-          find.widgetWithText(TextFormField, 'vecino@correo.com'),
+          find.byType(TextFormField).at(0),
           'vecino@spotmarket.com',
         );
         await tester.enterText(
-          find.widgetWithText(TextFormField, '••••••••••'),
+          find.byType(TextFormField).at(1),
           'password123',
         );
 
@@ -1413,11 +1418,11 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.enterText(
-          find.widgetWithText(TextFormField, 'vecino@correo.com'),
+          find.byType(TextFormField).at(0),
           'error@spotmarket.com',
         );
         await tester.enterText(
-          find.widgetWithText(TextFormField, '••••••••••'),
+          find.byType(TextFormField).at(1),
           'password123',
         );
 
@@ -1443,11 +1448,11 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.enterText(
-          find.widgetWithText(TextFormField, 'vecino@correo.com'),
+          find.byType(TextFormField).at(0),
           'nouser@spotmarket.com',
         );
         await tester.enterText(
-          find.widgetWithText(TextFormField, '••••••••••'),
+          find.byType(TextFormField).at(1),
           'password123',
         );
 

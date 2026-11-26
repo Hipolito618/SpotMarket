@@ -3,11 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:spot_market/core/controllers/business_mode_controller.dart';
+import 'package:spot_market/models/spot_item.dart';
+import 'package:spot_market/main.dart';
 import 'package:spot_market/screens/admin/panel_moderacion_screen.dart';
+import 'package:spot_market/screens/auth/login_screen.dart';
 import 'package:spot_market/screens/business/agregar_menu_screen.dart';
 import 'package:spot_market/screens/business/local_form_screen.dart';
 import 'package:spot_market/screens/chat/chat_screen.dart';
@@ -1518,6 +1524,415 @@ void main() {
       expect(resolvedClave, equals('rep_1'));
       expect(resolvedNuevoEstado, equals('resuelto'));
       expect(find.text('Reporte marcado como resuelto.'), findsOneWidget);
+    });
+  });
+
+  group('Trazado de Ruta y Botón Cómo llegar Tests', () {
+    testWidgets('Trazar ruta exitosa con OSRM muestra PolylineLayer y banner de info', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      MapHomeScreen.mockGetCurrentPosition = () async => Position(
+            latitude: 22.1565,
+            longitude: -100.9855,
+            timestamp: DateTime.now(),
+            accuracy: 5.0,
+            altitude: 0.0,
+            altitudeAccuracy: 0.0,
+            heading: 0.0,
+            headingAccuracy: 0.0,
+            speed: 0.0,
+            speedAccuracy: 0.0,
+          );
+      addTearDown(() => MapHomeScreen.mockGetCurrentPosition = null);
+
+      MapHomeScreen.mockOsrmClient = (url) async {
+        return {
+          'code': 'Ok',
+          'routes': [
+            {
+              'distance': 650.0,
+              'duration': 480.0, // 8 min
+              'geometry': {
+                'coordinates': [
+                  [-100.9855, 22.1565],
+                  [-100.9800, 22.1540],
+                  [-100.9715, 22.1525],
+                ],
+              },
+            },
+          ],
+        };
+      };
+      MapHomeScreen.mockGetCurrentPosition = () => throw Exception('GPS timeout in test');
+      addTearDown(() => MapHomeScreen.mockGetCurrentPosition = null);
+      addTearDown(() => MapHomeScreen.mockOsrmClient = null);
+
+      await tester.pumpWidget(const MaterialApp(home: MapHomeScreen()));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      final state = tester.state(find.byType(MapHomeScreen)) as dynamic;
+      await state.trazarRutaParaPruebas({
+        'id': 'spot_test_1',
+        'titulo': 'Puesto Las Delicias',
+        'latitud': 22.1525,
+        'longitud': -100.9715,
+      });
+      await tester.pump(const Duration(milliseconds: 600));
+
+      // Debe haberse dibujado PolylineLayer
+      expect(find.byType(PolylineLayer), findsOneWidget);
+      // Banner debe mostrar el título del destino y la información formateada
+      expect(find.text('Puesto Las Delicias'), findsWidgets);
+      expect(find.textContaining('650 m · 8 min'), findsOneWidget);
+
+      // Quitar ruta con el botón de cerrar
+      expect(find.byTooltip('Quitar ruta'), findsOneWidget);
+      await tester.tap(find.byTooltip('Quitar ruta'));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(find.byType(PolylineLayer), findsNothing);
+    });
+
+    testWidgets('Cadena de respaldo GPS: usa centro del mapa si GPS falla y dibuja ruta', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      String? capturedUrl;
+      MapHomeScreen.mockOsrmClient = (url) async {
+        capturedUrl = url;
+        return {
+          'code': 'Ok',
+          'routes': [
+            {
+              'distance': 1200.0,
+              'duration': 180.0,
+              'geometry': {
+                'coordinates': [
+                  [-100.9855, 22.1565],
+                  [-100.9715, 22.1525],
+                ],
+              },
+            },
+          ],
+        };
+      };
+      MapHomeScreen.mockGetCurrentPosition = () => throw Exception('GPS timeout in test');
+      addTearDown(() => MapHomeScreen.mockGetCurrentPosition = null);
+      addTearDown(() => MapHomeScreen.mockOsrmClient = null);
+
+      await tester.pumpWidget(const MaterialApp(home: MapHomeScreen()));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      final state = tester.state(find.byType(MapHomeScreen)) as dynamic;
+      // Llamar trazarRutaHacia pasando directamente un SpotItem
+      final spotItem = SpotItem(
+        id: 'spot_test_item',
+        title: 'Tacos Don Juan',
+        price: 45.0,
+        type: SpotType.localBusiness,
+        category: 'Puesto',
+        distance: 'a 500 m',
+        position: const LatLng(22.1525, -100.9715),
+      );
+
+      await state.trazarRutaHacia(spotItem);
+      await tester.pump(const Duration(milliseconds: 600));
+
+      // Verifica que OSRM usó driving
+      expect(capturedUrl, contains('/route/v1/driving/'));
+      // Verifica que se muestra el SnackBar "Calculando ruta..."
+      expect(find.text('Calculando ruta...'), findsOneWidget);
+      // Verifica que se dibuja PolylineLayer
+      expect(find.byType(PolylineLayer), findsOneWidget);
+      expect(find.text('Tacos Don Juan'), findsWidgets);
+
+      // Limpiar ruta
+      await tester.tap(find.byTooltip('Quitar ruta'));
+      await tester.pump(const Duration(milliseconds: 600));
+    });
+
+    testWidgets('SpotPreviewModal botón Cómo llegar cierra modal y llama onDirectionsTap con SnackBar', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SpotItem? directedSpot;
+      final spotPrueba = SpotItem(
+        id: 'spot_modal_1',
+        title: 'Gorditas Doña Chole',
+        price: 30.0,
+        type: SpotType.localBusiness,
+        category: 'Puesto',
+        distance: 'a 100 m',
+        exactAddress: 'Calle Reforma 123',
+        position: const LatLng(22.1530, -100.9740),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  SpotPreviewModal.show(
+                    ctx,
+                    spotPrueba,
+                    onDirectionsTap: (s) {
+                      directedSpot = s;
+                    },
+                  );
+                },
+                child: const Text('Abrir modal'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Abrir modal'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SpotPreviewModal), findsOneWidget);
+      expect(find.text('Cómo llegar'), findsOneWidget);
+
+      await tester.tap(find.text('Cómo llegar'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Verifica que el modal se cerró
+      expect(find.byType(SpotPreviewModal), findsNothing);
+      // Verifica el SnackBar breve
+      expect(find.text('Calculando ruta...'), findsOneWidget);
+      // Verifica que se pasó el spot al callback
+      expect(directedSpot?.id, equals('spot_modal_1'));
+    });
+
+    testWidgets('Respaldo offline traza línea directa y muestra etiqueta (modo offline)', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      MapHomeScreen.mockGetCurrentPosition = () async => Position(
+            latitude: 22.1565,
+            longitude: -100.9855,
+            timestamp: DateTime.now(),
+            accuracy: 5.0,
+            altitude: 0.0,
+            altitudeAccuracy: 0.0,
+            heading: 0.0,
+            headingAccuracy: 0.0,
+            speed: 0.0,
+            speedAccuracy: 0.0,
+          );
+      addTearDown(() => MapHomeScreen.mockGetCurrentPosition = null);
+
+      // Simular fallo o ausencia de conexión OSRM
+      MapHomeScreen.mockOsrmClient = (url) async => throw Exception('Sin internet');
+      MapHomeScreen.mockGetCurrentPosition = () => throw Exception('GPS timeout in test');
+      addTearDown(() => MapHomeScreen.mockGetCurrentPosition = null);
+      addTearDown(() => MapHomeScreen.mockOsrmClient = null);
+
+      await tester.pumpWidget(const MaterialApp(home: MapHomeScreen()));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      final state = tester.state(find.byType(MapHomeScreen)) as dynamic;
+      await state.trazarRutaParaPruebas({
+        'id': 'spot_offline_1',
+        'titulo': 'Bazar de la Esquina',
+        'lat': 22.1525,
+        'lng': -100.9715,
+      });
+      await tester.pump(const Duration(milliseconds: 600));
+
+      // Debe dibujarse la PolylineLayer de 2 puntos
+      expect(find.byType(PolylineLayer), findsOneWidget);
+      expect(find.text('Bazar de la Esquina'), findsWidgets);
+      expect(find.textContaining('(modo offline)'), findsOneWidget);
+
+      // Quitar ruta con el botón de cerrar
+      expect(find.byTooltip('Quitar ruta'), findsOneWidget);
+      await tester.tap(find.byTooltip('Quitar ruta'));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(find.byType(PolylineLayer), findsNothing);
+    });
+  });
+
+  group('Persistencia de Sesión Local y Modo Offline en Autenticación Tests', () {
+    test('guardarSesionLocal y borrarSesionLocal persisten y eliminan todas las claves requeridas', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      await UserService.guardarSesionLocal(
+        userId: 'usr_abc_123',
+        email: 'vecino@spotmarket.com',
+        name: 'Gerardo Reyes',
+        role: 2,
+        suspended: false,
+        avatar: 'https://example.com/avatar.jpg',
+      );
+
+      expect(prefs.getBool('sesion_activa'), isTrue);
+      expect(prefs.getString('user_id'), equals('usr_abc_123'));
+      expect(prefs.getString('user_email'), equals('vecino@spotmarket.com'));
+      expect(prefs.getString('user_name'), equals('Gerardo Reyes'));
+      expect(prefs.getInt('user_role'), equals(2));
+      expect(prefs.getBool('user_suspended'), isFalse);
+      expect(prefs.getString('user_avatar'), equals('https://example.com/avatar.jpg'));
+
+      await UserService.borrarSesionLocal();
+
+      expect(prefs.getBool('sesion_activa'), isNull);
+      expect(prefs.getString('user_id'), isNull);
+      expect(prefs.getString('user_email'), isNull);
+      expect(prefs.getString('user_name'), isNull);
+      expect(prefs.getInt('user_role'), isNull);
+      expect(prefs.getBool('user_suspended'), isNull);
+      expect(prefs.getString('user_avatar'), isNull);
+    });
+
+    testWidgets('AuthGateScreen / SpotMarketApp navega directamente a MapHomeScreen si sesion_activa es true', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'sesion_activa': true,
+        'user_id': 'usr_offline',
+        'user_email': 'offline@spotmarket.com',
+        'user_name': 'Usuario Offline',
+        'user_role': 1,
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: AuthGateScreen()));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(find.byType(MapHomeScreen), findsOneWidget);
+      expect(find.byType(LoginScreen), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 200));
+    });
+
+    testWidgets('AuthGateScreen muestra LoginScreen si sesion_activa es false y no hay sesión', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'sesion_activa': false,
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: AuthGateScreen()));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.byType(MapHomeScreen), findsNothing);
+    });
+
+    testWidgets('LoginScreen offline: si correo coincide con caché, entra en modo offline y muestra SnackBar', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({
+        'user_email': 'guardado@spotmarket.com',
+        'user_name': 'Carlos Guardado',
+        'user_role': 1,
+      });
+
+      LoginScreen.mockSignIn = ({required email, required password}) async {
+        throw const SocketException('No route to host');
+      };
+      addTearDown(() => LoginScreen.mockSignIn = null);
+
+      await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'guardado@spotmarket.com',
+      );
+      await tester.enterText(
+        find.byType(TextFormField).at(1),
+        '123456',
+      );
+
+      await tester.tap(find.text('Iniciar Sesión'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 600));
+
+      // Debe mostrar el SnackBar informativo
+      expect(find.text('Sin conexión: entrando en modo offline con tu sesión guardada'), findsOneWidget);
+      // Debe haber activado sesion_activa = true en SharedPreferences
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('sesion_activa'), isTrue);
+      // Debe navegar a MapHomeScreen
+      expect(find.byType(MapHomeScreen), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 200));
+    });
+
+    testWidgets('LoginScreen offline: si correo NO coincide con caché, muestra SnackBar claro en español', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({
+        'user_email': 'otro_correo@spotmarket.com',
+      });
+
+      LoginScreen.mockSignIn = ({required email, required password}) async {
+        throw const SocketException('Network is unreachable');
+      };
+      addTearDown(() => LoginScreen.mockSignIn = null);
+
+      await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'desconocido@spotmarket.com',
+      );
+      await tester.enterText(
+        find.byType(TextFormField).at(1),
+        '123456',
+      );
+
+      await tester.tap(find.text('Iniciar Sesión'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Sin conexión a internet. Conéctate para iniciar sesión con esta cuenta.'), findsOneWidget);
+      expect(find.byType(MapHomeScreen), findsNothing);
+    });
+
+    testWidgets('ProfileScreen offline lee perfil desde shared_preferences sin redirigir al login', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({
+        'sesion_activa': true,
+        'user_id': 'usr_offline_perfil',
+        'user_email': 'offline_perfil@spotmarket.com',
+        'user_name': 'Mariana Morales',
+        'user_role': 1,
+        'user_avatar': '',
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: ProfileScreen()));
+      await tester.pump(const Duration(milliseconds: 800));
+
+      expect(find.text('Mariana Morales'), findsOneWidget);
+      expect(find.text('offline_perfil@spotmarket.com'), findsOneWidget);
+      expect(find.byType(LoginScreen), findsNothing);
     });
   });
 }

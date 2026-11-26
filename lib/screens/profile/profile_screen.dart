@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/controllers/business_mode_controller.dart';
@@ -98,6 +99,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
     } catch (e) {
       debugPrint('Error al cargar datos del perfil desde Supabase: $e');
       if (!mounted) return;
+
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (prefs.getBool('sesion_activa') == true || prefs.getString('user_name') != null) {
+          final perfilOffline = await UserService.obtenerPerfil();
+          final spotsOffline = await LocalCache.leerSpotsPropios();
+          setState(() {
+            _profile = perfilOffline;
+            _userSpots = spotsOffline;
+            _isLoading = false;
+            _errorMessage = null;
+          });
+          return;
+        }
+      } catch (cacheErr) {
+        debugPrint('Error al leer caché local en profile: $cacheErr');
+      }
 
       setState(() {
         _errorMessage = 'No se pudo cargar la información del perfil.';

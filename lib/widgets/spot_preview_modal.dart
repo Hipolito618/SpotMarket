@@ -13,20 +13,33 @@ import '../services/rating_service.dart';
 class SpotPreviewModal extends StatefulWidget {
   final SpotItem spot;
   final VoidCallback? onClose;
+  final void Function(SpotItem spot)? onDirectionsTap;
 
   /// Hook para pruebas unitarias: simula el ID del usuario actual
   @visibleForTesting
   static String? mockCurrentUserId;
 
-  const SpotPreviewModal({super.key, required this.spot, this.onClose});
+  const SpotPreviewModal({
+    super.key,
+    required this.spot,
+    this.onClose,
+    this.onDirectionsTap,
+  });
 
   /// Método de utilidad para desplegar este modal como un ModalBottomSheet nativo
-  static Future<void> show(BuildContext context, SpotItem spot) {
+  static Future<void> show(
+    BuildContext context,
+    SpotItem spot, {
+    void Function(SpotItem spot)? onDirectionsTap,
+  }) {
     return showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => SpotPreviewModal(spot: spot),
+      builder: (_) => SpotPreviewModal(
+        spot: spot,
+        onDirectionsTap: onDirectionsTap,
+      ),
     );
   }
 
@@ -745,13 +758,20 @@ class _SpotPreviewModalState extends State<SpotPreviewModal> {
                     messenger.hideCurrentSnackBar();
                     messenger.showSnackBar(
                       SnackBar(
-                        content: Text('Abriendo ruta hacia $address'),
+                        content: const Text('Calculando ruta...'),
+                        duration: const Duration(seconds: 2),
                         behavior: SnackBarBehavior.floating,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
                     );
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    }
+                    if (widget.onDirectionsTap != null) {
+                      widget.onDirectionsTap!(widget.spot);
+                    }
                   },
                   icon: const Icon(Icons.navigation_rounded, size: 18),
                   label: Text(
@@ -888,38 +908,88 @@ class _SpotPreviewModalState extends State<SpotPreviewModal> {
           }).toList(),
         ),
         const SizedBox(height: 16),
-        SizedBox(
-          height: 48,
-          child: ElevatedButton.icon(
-            onPressed: _isLoadingChat
-                ? null
-                : () => _handleChatAction(primaryColor),
-            icon: _isLoadingChat
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2,
+        Row(
+          children: [
+            if (widget.onDirectionsTap != null && widget.spot.position != null) ...[
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      final messenger = ScaffoldMessenger.of(context);
+                      messenger.hideCurrentSnackBar();
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: const Text('Calculando ruta...'),
+                          duration: const Duration(seconds: 2),
+                          behavior: SnackBarBehavior.floating,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      );
+                      if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    }
+                      widget.onDirectionsTap!(widget.spot);
+                    },
+                    icon: const Icon(Icons.navigation_rounded, size: 18),
+                    label: Text(
+                      'Cómo llegar',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14.5,
+                      ),
                     ),
-                  )
-                : Icon(buttonIcon, size: 18),
-            label: Text(
-              buttonLabel,
-              style: GoogleFonts.plusJakartaSans(
-                fontWeight: FontWeight.w700,
-                fontSize: 15,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1B7F4B),
+                      foregroundColor: Colors.white,
+                      elevation: 1.5,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: SizedBox(
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: _isLoadingChat
+                      ? null
+                      : () => _handleChatAction(primaryColor),
+                  icon: _isLoadingChat
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : Icon(buttonIcon, size: 18),
+                  label: Text(
+                    buttonLabel,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryColor,
+                    foregroundColor: Colors.white,
+                    elevation: 2,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
               ),
             ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: primaryColor,
-              foregroundColor: Colors.white,
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-          ),
+          ],
         ),
       ],
     );

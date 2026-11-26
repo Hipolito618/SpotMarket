@@ -1,9 +1,13 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/controllers/theme_controller.dart';
 import '../../core/theme/app_colors.dart';
+import '../../services/connectivity_service.dart';
+import '../../services/user_service.dart';
 import '../home/map_home_screen.dart';
 import 'register_screen.dart';
 
@@ -44,24 +48,73 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
+    final inputEmail = _emailController.text.trim();
+    final inputPassword = _passwordController.text.trim();
+
     setState(() => _isLoading = true);
+
+    // 1. Verificar si connectivity_plus o ConnectivityService detecta falta de red
+    final bool isOffline = !ConnectivityService.instance.isOnline.value;
+    if (isOffline) {
+      await _manejarLoginOffline(inputEmail);
+      return;
+    }
 
     try {
       final AuthResponse authResponse;
       if (LoginScreen.mockSignIn != null) {
         authResponse = await LoginScreen.mockSignIn!(
-          email: _emailController.text.trim(),
-          password: _passwordController.text.trim(),
+          email: inputEmail,
+          password: inputPassword,
         );
       } else {
         authResponse = await Supabase.instance.client.auth.signInWithPassword(
-          email: _emailController.text.trim(),
-          password: _passwordController.text.trim(),
+          email: inputEmail,
+          password: inputPassword,
         );
       }
 
       if (authResponse.user != null) {
-        debugPrint('Login exitoso: ${authResponse.user!.id}');
+        final user = authResponse.user!;
+        debugPrint('Login exitoso: ${user.id}');
+
+        // Consultar datos de usuario en Supabase public.usuario y guardar en shared_preferences
+        try {
+          final usuarioData = await Supabase.instance.client
+              .from('usuario')
+              .select('clave_usuario, nombre_usuario, correo_electronico, clave_rol, suspendido, foto_perfil, foto_url')
+              .eq('clave_usuario', user.id)
+              .maybeSingle();
+
+          final claveUsuario = usuarioData?['clave_usuario']?.toString() ?? user.id;
+          final correo = usuarioData?['correo_electronico']?.toString() ?? user.email ?? inputEmail;
+          final nombre = usuarioData?['nombre_usuario']?.toString() ??
+              user.userMetadata?['full_name']?.toString() ??
+              correo.split('@').first;
+          final claveRol = (usuarioData?['clave_rol'] as num?)?.toInt() ?? 1;
+          final suspendido = (usuarioData?['suspendido'] as bool?) ?? false;
+          final fotoUrl = (usuarioData?['foto_url'] ?? usuarioData?['foto_perfil'] ?? user.userMetadata?['avatar_url'] ?? '').toString();
+
+          await UserService.guardarSesionLocal(
+            userId: claveUsuario,
+            email: correo,
+            name: nombre,
+            role: claveRol,
+            suspended: suspendido,
+            avatar: fotoUrl,
+          );
+        } catch (e) {
+          debugPrint('Nota al guardar datos de sesión de usuario: $e');
+          await UserService.guardarSesionLocal(
+            userId: user.id,
+            email: user.email ?? inputEmail,
+            name: user.userMetadata?['full_name']?.toString() ?? inputEmail.split('@').first,
+            role: 1,
+            suspended: false,
+            avatar: user.userMetadata?['avatar_url']?.toString() ?? '',
+          );
+        }
+
         if (mounted) {
           if (Navigator.of(context).canPop()) {
             Navigator.of(context).pop(true);
@@ -72,25 +125,48 @@ class _LoginScreenState extends State<LoginScreen> {
           }
         }
       }
+    } on SocketException catch (_) {
+      await _manejarLoginOffline(inputEmail);
+    } on AuthRetryableFetchException catch (_) {
+      await _manejarLoginOffline(inputEmail);
     } on AuthException catch (e) {
-      debugPrint('Error de autenticación: ${e.message}');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: ${e.message}'),
-            backgroundColor: Colors.red,
-          ),
-        );
+      final msg = e.message.toLowerCase();
+      if (msg.contains('failed host lookup') ||
+          msg.contains('socketexception') ||
+          msg.contains('clientexception') ||
+          msg.contains('network') ||
+          msg.contains('connection')) {
+        await _manejarLoginOffline(inputEmail);
+      } else {
+        debugPrint('Error de autenticación: ${e.message}');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Error: ${e.message}'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
       }
     } catch (e) {
-      debugPrint('Error inesperado: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error inesperado: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
+      if (e is SocketException ||
+          e is AuthRetryableFetchException ||
+          e.runtimeType.toString() == 'ClientException' ||
+          e.toString().contains('ClientException') ||
+          e.toString().contains('SocketException') ||
+          e.toString().contains('AuthRetryableFetchException') ||
+          e.toString().contains('Failed host lookup')) {
+        await _manejarLoginOffline(inputEmail);
+      } else {
+        debugPrint('Error inesperado: $e');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Error inesperado: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
       }
     } finally {
       if (mounted) {
@@ -99,15 +175,56 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  void _onForgotPassword() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Enlace para restablecer contraseña enviado a tu correo.'),
-        backgroundColor: Theme.of(context).colorScheme.secondary,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    );
+  /// Maneja el inicio de sesión en modo offline cuando no hay internet o falló la conexión
+  Future<void> _manejarLoginOffline(String inputEmail) async {
+    final prefs = await SharedPreferences.getInstance();
+    final cachedEmail = prefs.getString('user_email')?.trim().toLowerCase();
+    final normalEmail = inputEmail.trim().toLowerCase();
+
+    if (cachedEmail != null && cachedEmail.isNotEmpty && cachedEmail == normalEmail) {
+      // 1 y 2. Si coincide: activa sesion_activa = true, muestra SnackBar y navega a HomeScreen
+      await prefs.setBool('sesion_activa', true);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Sin conexión: entrando en modo offline con tu sesión guardada',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            backgroundColor: const Color(0xFFF05A24),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        );
+
+        if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop(true);
+        } else {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute<void>(builder: (_) => const MapHomeScreen()),
+          );
+        }
+      }
+    } else {
+      // 3. Si no coincide o no hay datos guardados: detén isLoading y muestra SnackBar de aviso
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Sin conexión a internet. Conéctate para iniciar sesión con esta cuenta.',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            backgroundColor: Colors.redAccent,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        );
+      }
+    }
   }
 
   void _onRegister() {
@@ -228,7 +345,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           fontWeight: FontWeight.w500,
                         ),
                         decoration: _buildCapsuleInputDecoration(
-                          hintText: 'vecino@correo.com',
                           inputBg: inputBg,
                           borderColor: inputBorderColor,
                           hintColor: textSecondary,
@@ -260,7 +376,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           fontWeight: FontWeight.w500,
                         ),
                         decoration: _buildCapsuleInputDecoration(
-                          hintText: '••••••••••',
                           inputBg: inputBg,
                           borderColor: inputBorderColor,
                           hintColor: textSecondary,
@@ -292,57 +407,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         },
                       ).animate().fadeIn(delay: 450.ms, duration: 500.ms).slideX(begin: -0.05, end: 0),
 
-                      const SizedBox(height: 10),
-
-                      // Enlaces de ayuda: "Autollenar demo" y "¿Olvidaste tu contraseña?"
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          InkWell(
-                            onTap: () {
-                              setState(() {
-                               
-                              });
-                            },
-                            borderRadius: BorderRadius.circular(6),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.bolt_rounded, size: 16, color: primaryColor),
-                                  const SizedBox(width: 2),
-                                  Text(
-                                    '',
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: primaryColor,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          InkWell(
-                            onTap: _onForgotPassword,
-                            borderRadius: BorderRadius.circular(6),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                              child: Text(
-                                '',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: secondaryColor,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ).animate().fadeIn(delay: 500.ms),
-
-                      const SizedBox(height: 26),
+                      const SizedBox(height: 24),
 
                       // --- BOTÓN PRINCIPAL: INICIAR SESIÓN (CÁPSULA MANDARINA) ---
                       SizedBox(
@@ -449,7 +514,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   /// Decoración en forma de cápsula para los campos de texto
   InputDecoration _buildCapsuleInputDecoration({
-    required String hintText,
+    String? hintText,
     required Color inputBg,
     required Color borderColor,
     required Color hintColor,
@@ -458,11 +523,13 @@ class _LoginScreenState extends State<LoginScreen> {
   }) {
     return InputDecoration(
       hintText: hintText,
-      hintStyle: GoogleFonts.plusJakartaSans(
-        color: hintColor.withAlpha(160),
-        fontSize: 14,
-        fontWeight: FontWeight.w400,
-      ),
+      hintStyle: hintText != null
+          ? GoogleFonts.plusJakartaSans(
+              color: hintColor.withAlpha(160),
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
+            )
+          : null,
       filled: true,
       fillColor: inputBg,
       contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),

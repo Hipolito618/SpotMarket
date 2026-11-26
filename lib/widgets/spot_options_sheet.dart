@@ -15,6 +15,7 @@ class SpotOptionsSheet {
         required VoidCallback onVerDetalle,
         required VoidCallback onAlternarFavorito,
         required VoidCallback onVerEnMapa,
+        VoidCallback? onComoLlegar,
       }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final surface = isDark ? AppColors.darkSurface : AppColors.lightSurface;
@@ -116,6 +117,26 @@ class SpotOptionsSheet {
                 texto: 'Ver en el mapa',
                 accion: onVerEnMapa,
               ),
+              if (onComoLlegar != null)
+                opcion(
+                  icono: Icons.directions_walk_rounded,
+                  texto: 'Cómo llegar',
+                  accion: () {
+                    ScaffoldMessenger.of(sheetContext).hideCurrentSnackBar();
+                    ScaffoldMessenger.of(sheetContext).showSnackBar(
+                      SnackBar(
+                        content: const Text('Calculando ruta...'),
+                        duration: const Duration(seconds: 2),
+                        behavior: SnackBarBehavior.floating,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    );
+                    onComoLlegar();
+                  },
+                  color: const Color(0xFFF05A24),
+                ),
               const SizedBox(height: 8),
             ],
           ),

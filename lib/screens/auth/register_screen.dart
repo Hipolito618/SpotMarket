@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/controllers/theme_controller.dart';
 import '../../core/theme/app_colors.dart';
 import '../../services/spot_service.dart';
+import '../../services/user_service.dart';
 import '../home/map_home_screen.dart';
 
 /// Pantalla de registro para nuevos usuarios en spotMarket integrada con Supabase Auth
@@ -74,6 +75,40 @@ class _RegisterScreenState extends State<RegisterScreen> {
       } else {
         // Modo sin conexión o desarrollo local
         await Future<void>.delayed(const Duration(milliseconds: 600));
+      }
+
+      // Guardar sesión y perfil en shared_preferences tras registro exitoso
+      try {
+        final currentUser = Supabase.instance.client.auth.currentUser;
+        final userId = currentUser?.id ?? 'reg_${DateTime.now().millisecondsSinceEpoch}';
+        Map<String, dynamic>? usuarioData;
+        if (currentUser != null) {
+          try {
+            usuarioData = await Supabase.instance.client
+                .from('usuario')
+                .select('clave_usuario, nombre_usuario, correo_electronico, clave_rol, suspendido, foto_perfil, foto_url')
+                .eq('clave_usuario', currentUser.id)
+                .maybeSingle();
+          } catch (_) {}
+        }
+
+        final claveUsuario = usuarioData?['clave_usuario']?.toString() ?? userId;
+        final correo = usuarioData?['correo_electronico']?.toString() ?? email;
+        final nombreUsuario = usuarioData?['nombre_usuario']?.toString() ?? nombre;
+        final claveRol = (usuarioData?['clave_rol'] as num?)?.toInt() ?? 1;
+        final suspendido = (usuarioData?['suspendido'] as bool?) ?? false;
+        final fotoUrl = (usuarioData?['foto_url'] ?? usuarioData?['foto_perfil'] ?? '').toString();
+
+        await UserService.guardarSesionLocal(
+          userId: claveUsuario,
+          email: correo,
+          name: nombreUsuario,
+          role: claveRol,
+          suspended: suspendido,
+          avatar: fotoUrl,
+        );
+      } catch (e) {
+        debugPrint('Nota al guardar sesión local post registro: $e');
       }
 
       if (!mounted) return;

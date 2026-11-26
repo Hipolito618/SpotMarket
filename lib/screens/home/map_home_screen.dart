@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -23,6 +25,14 @@ import '../spots/add_spot_screen.dart';
 
 class MapHomeScreen extends StatefulWidget {
   const MapHomeScreen({super.key});
+
+  /// Hook para simular la respuesta de OSRM en pruebas automatizadas
+  @visibleForTesting
+  static Future<Map<String, dynamic>?> Function(String url)? mockOsrmClient;
+
+  /// Hook para simular la posición GPS en pruebas automatizadas
+  @visibleForTesting
+  static Future<Position?> Function()? mockGetCurrentPosition;
 
   @override
   State<MapHomeScreen> createState() => _MapHomeScreenState();
@@ -53,6 +63,24 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
 
   // Indica que la última consulta falló y no había datos guardados para mostrar
   bool _errorCarga = false;
+
+  // Variables para trazado de ruta por calles con OSRM
+  List<LatLng> _puntosRuta = [];
+  Map<String, dynamic>? _destinoRuta;
+  String _infoRuta = '';
+  bool _cargandoRuta = false;
+
+  @visibleForTesting
+  List<LatLng> get puntosRuta => _puntosRuta;
+  @visibleForTesting
+  Map<String, dynamic>? get destinoRuta => _destinoRuta;
+  @visibleForTesting
+  String get infoRuta => _infoRuta;
+  @visibleForTesting
+  bool get cargandoRuta => _cargandoRuta;
+  @visibleForTesting
+  Future<void> trazarRutaParaPruebas(dynamic spot) => _trazarRutaHacia(spot);
+  Future<void> trazarRutaHacia(dynamic spot) => _trazarRutaHacia(spot);
 
   // --- PINES DE PRUEBA EN SAN LUIS POTOSÍ (RESPALDO Y REFERENCIA) ---
   static final List<SpotItem> _pinesEjemplo = [
@@ -613,7 +641,22 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       _mapController.move(spot.position!, 15.5);
     }
     final spotWithExactDist = spot.copyWith(distance: _formatExactDistance(spot));
-    SpotPreviewModal.show(context, spotWithExactDist);
+    SpotPreviewModal.show(
+      context,
+      spotWithExactDist,
+      onDirectionsTap: (s) {
+        _trazarRutaHacia({
+          'id': s.id,
+          'titulo': s.title,
+          'title': s.title,
+          'latitud': s.position?.latitude,
+          'longitud': s.position?.longitude,
+          'lat': s.position?.latitude,
+          'lng': s.position?.longitude,
+          'exactAddress': s.exactAddress,
+        });
+      },
+    );
   }
 
   /// Agrega o quita un puesto de favoritos y confirma la acción al usuario
@@ -641,7 +684,263 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
       onVerDetalle: () => _onSpotSelected(spot),
       onAlternarFavorito: () => _alternarFavorito(spot),
       onVerEnMapa: () => _centrarEnSpot(spot),
+      onComoLlegar: () => _trazarRutaHacia({
+        'id': spot.id,
+        'titulo': spot.title,
+        'title': spot.title,
+        'latitud': spot.position?.latitude,
+        'longitud': spot.position?.longitude,
+        'lat': spot.position?.latitude,
+        'lng': spot.position?.longitude,
+        'exactAddress': spot.exactAddress,
+      }),
     );
+  }
+
+  /// Traza la ruta por calles desde la ubicación actual del usuario hasta el puesto o spot seleccionado
+  Future<void> _trazarRutaHacia(dynamic spot) async {
+    if (mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Calculando ruta...'),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+    }
+
+    double? spotLat;
+    double? spotLng;
+    Map<String, dynamic> destinoMap;
+
+    if (spot is SpotItem) {
+      spotLat = spot.position?.latitude;
+      spotLng = spot.position?.longitude;
+      destinoMap = {
+        'id': spot.id,
+        'titulo': spot.title,
+        'title': spot.title,
+        'latitud': spotLat,
+        'longitud': spotLng,
+        'lat': spotLat,
+        'lng': spotLng,
+        'exactAddress': spot.exactAddress,
+      };
+    } else if (spot is Map) {
+      destinoMap = Map<String, dynamic>.from(spot);
+      final rawLat = spot['latitud'] ??
+          spot['lat'] ??
+          spot['latitude'] ??
+          (spot['position'] as LatLng?)?.latitude;
+      final rawLng = spot['longitud'] ??
+          spot['lng'] ??
+          spot['longitude'] ??
+          (spot['position'] as LatLng?)?.longitude;
+      spotLat = rawLat is num ? rawLat.toDouble() : double.tryParse(rawLat?.toString() ?? '');
+      spotLng = rawLng is num ? rawLng.toDouble() : double.tryParse(rawLng?.toString() ?? '');
+    } else {
+      return;
+    }
+
+    if (spotLat == null || spotLng == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Este spot no cuenta con coordenadas válidas.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    final LatLng destino = LatLng(spotLat, spotLng);
+
+    setState(() {
+      _cargandoRuta = true;
+      _destinoRuta = destinoMap;
+    });
+
+    // 1. Obtener punto de origen válido (garantiza que nunca sea null, evitando bloqueo en emulador)
+    LatLng origen = _userLocation;
+
+    if (_hasGpsLocation) {
+      // 1. Si ya tienes una ubicación del usuario en estado, úsala.
+      origen = _userLocation;
+    } else if (MapHomeScreen.mockGetCurrentPosition != null) {
+      try {
+        final mockPos = await MapHomeScreen.mockGetCurrentPosition!();
+        if (mockPos != null) {
+          origen = LatLng(mockPos.latitude, mockPos.longitude);
+        }
+      } catch (_) {}
+    } else {
+      // 2. Si no, intenta Geolocator.getCurrentPosition(timeLimit: const Duration(seconds: 3)) dentro de un try/catch.
+      try {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            timeLimit: Duration(seconds: 3),
+          ),
+        ).timeout(const Duration(seconds: 3));
+        origen = LatLng(pos.latitude, pos.longitude);
+        if (mounted) {
+          setState(() {
+            _userLocation = origen;
+            _hasGpsLocation = true;
+          });
+        }
+      } catch (e) {
+        debugPrint('GPS no disponible o tardó más de 3 segundos en emulador: $e');
+        // 3. Si el GPS falla o tarda más de 3 segundos (muy común en emuladores), usa _mapController.camera.center
+        try {
+          origen = _mapController.camera.center;
+        } catch (_) {
+          origen = _userLocation;
+        }
+      }
+    }
+
+    // 2. Consulta la API pública y gratuita de OSRM usando HttpClient de dart:io con User-Agent
+    final uri = Uri.parse(
+      'https://router.project-osrm.org/route/v1/driving/${origen.longitude},${origen.latitude};${destino.longitude},${destino.latitude}?overview=full&geometries=geojson',
+    );
+
+    bool exitoOsrm = false;
+    List<LatLng> puntos = [];
+    String infoCalculada = '';
+
+    if (MapHomeScreen.mockOsrmClient != null) {
+      try {
+        final mockData = await MapHomeScreen.mockOsrmClient!(uri.toString());
+        if (mockData != null) {
+          final routes = mockData['routes'] as List<dynamic>?;
+          if (routes != null && routes.isNotEmpty) {
+            final firstRoute = routes[0] as Map<String, dynamic>;
+            final geometry = firstRoute['geometry'] as Map<String, dynamic>?;
+            final coordinates = geometry?['coordinates'] as List<dynamic>?;
+            if (coordinates != null && coordinates.isNotEmpty) {
+              for (final coord in coordinates) {
+                if (coord is List && coord.length >= 2) {
+                  final cLng = (coord[0] as num).toDouble();
+                  final cLat = (coord[1] as num).toDouble();
+                  puntos.add(LatLng(cLat, cLng));
+                }
+              }
+              final dist = (firstRoute['distance'] as num?)?.toDouble() ??
+                  Geolocator.distanceBetween(origen.latitude, origen.longitude, destino.latitude, destino.longitude);
+              final durSeconds = (firstRoute['duration'] as num?)?.toDouble() ?? (dist / 1.3);
+              final min = (durSeconds / 60).round();
+              final distStr = dist >= 1000
+                  ? '${(dist / 1000).toStringAsFixed(1)} km'
+                  : '${dist.round()} m';
+              final timeStr = min <= 1 ? '1 min' : '$min min';
+              infoCalculada = '$distStr · $timeStr';
+              exitoOsrm = true;
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('Error en mockOsrmClient: $e');
+      }
+    } else {
+      HttpClient? client;
+      try {
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+        final request = await client.getUrl(uri).timeout(const Duration(seconds: 5));
+        request.headers.set('User-Agent', 'SpotMarketFlutterApp/1.0');
+        final response = await request.close().timeout(const Duration(seconds: 5));
+        if (response.statusCode == 200) {
+          final responseBody = await response.transform(utf8.decoder).join();
+          final data = jsonDecode(responseBody) as Map<String, dynamic>;
+          final routes = data['routes'] as List<dynamic>?;
+          if (routes != null && routes.isNotEmpty) {
+            final firstRoute = routes[0] as Map<String, dynamic>;
+            final geometry = firstRoute['geometry'] as Map<String, dynamic>?;
+            final coordinates = geometry?['coordinates'] as List<dynamic>?;
+            if (coordinates != null && coordinates.isNotEmpty) {
+              for (final coord in coordinates) {
+                if (coord is List && coord.length >= 2) {
+                  final cLng = (coord[0] as num).toDouble();
+                  final cLat = (coord[1] as num).toDouble();
+                  puntos.add(LatLng(cLat, cLng));
+                }
+              }
+              final dist = (firstRoute['distance'] as num?)?.toDouble() ??
+                  Geolocator.distanceBetween(origen.latitude, origen.longitude, destino.latitude, destino.longitude);
+              final durSeconds = (firstRoute['duration'] as num?)?.toDouble() ?? (dist / 1.3);
+              final min = (durSeconds / 60).round();
+              final distStr = dist >= 1000
+                  ? '${(dist / 1000).toStringAsFixed(1)} km'
+                  : '${dist.round()} m';
+              final timeStr = min <= 1 ? '1 min' : '$min min';
+              infoCalculada = '$distStr · $timeStr';
+              exitoOsrm = true;
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('Nota al consultar OSRM (se activa respaldo offline): $e');
+      } finally {
+        client?.close();
+      }
+    }
+
+    // 4. Respaldo sin internet / error: Si no hay conexión o falla la petición,
+    // asigna _puntosRuta = [origen, destino] (línea directa) y calcula
+    // la distancia aproximada con Geolocator.distanceBetween(...) indicando "(modo offline)".
+    if (!exitoOsrm) {
+      final distMeters = Geolocator.distanceBetween(
+        origen.latitude,
+        origen.longitude,
+        destino.latitude,
+        destino.longitude,
+      );
+      final min = (distMeters / 80).round();
+      final distStr = distMeters >= 1000
+          ? '${(distMeters / 1000).toStringAsFixed(1)} km'
+          : '${distMeters.round()} m';
+      final timeStr = min <= 1 ? '1 min' : '$min min';
+
+      puntos = [origen, destino];
+      infoCalculada = '$distStr · $timeStr (modo offline)';
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      _puntosRuta = puntos;
+      _infoRuta = infoCalculada;
+      _cargandoRuta = false;
+    });
+
+    // 5. Centra la cámara del mapa en el punto medio entre origen y destino
+    _mapController.move(
+      LatLng((origen.latitude + destino.latitude) / 2, (origen.longitude + destino.longitude) / 2),
+      15.0,
+    );
+
+    try {
+      if (_sheetController.isAttached) {
+        _sheetController.animateTo(
+          0.10,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// Limpia la ruta activa trazada en el mapa
+  void _limpiarRuta() {
+    setState(() {
+      _puntosRuta = [];
+      _destinoRuta = null;
+      _infoRuta = '';
+      _cargandoRuta = false;
+    });
   }
 
   /// Centra el mapa en el puesto y repliega la hoja inferior para dejarlo visible
@@ -754,6 +1053,16 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                 }
                     : null,
               ),
+              if (_puntosRuta.isNotEmpty)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _puntosRuta,
+                      color: const Color(0xFFF05A24),
+                      strokeWidth: 5.0,
+                    ),
+                  ],
+                ),
               MarkerLayer(
                 markers: [
                   // Marcador GPS del usuario en tiempo real (Punto azul con halo de precisión animado)
@@ -768,7 +1077,7 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                   ..._spotsVisibles.where((s) => s.position != null).map((spot) {
                     final isBazar = spot.type == SpotType.reseller || spot.category.toLowerCase().contains('bazar');
                     final pinColor = isBazar ? secondaryColor : primaryColor;
-                    final isSelected = _selectedSpot?.id == spot.id;
+                    final isSelected = _selectedSpot?.id == spot.id || _destinoRuta?['id']?.toString() == spot.id;
 
                     return Marker(
                       point: spot.position!,
@@ -1029,6 +1338,91 @@ class _MapHomeScreenState extends State<MapHomeScreen> {
                               ),
                       ),
                     ).animate().fadeIn(duration: 200.ms).slideY(begin: -0.05, end: 0),
+                  ],
+
+                  // Banner flotante de información de Ruta activa trazada
+                  if (_puntosRuta.isNotEmpty || _cargandoRuta) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: surfaceColor,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: const Color(0xFFF05A24).withAlpha(120),
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withAlpha(isDark ? 80 : 25),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF05A24).withAlpha(isDark ? 40 : 25),
+                              shape: BoxShape.circle,
+                            ),
+                            child: _cargandoRuta
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFF05A24)),
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.directions_walk_rounded,
+                                    color: Color(0xFFF05A24),
+                                    size: 20,
+                                  ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _destinoRuta?['titulo'] ?? _destinoRuta?['title'] ?? 'Ruta trazada',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.rubik(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13.5,
+                                    color: textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  _cargandoRuta ? 'Calculando ruta por calles...' : _infoRuta,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: _infoRuta.contains('offline')
+                                        ? Colors.orange
+                                        : const Color(0xFFF05A24),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            icon: Icon(Icons.close_rounded, size: 20, color: textSecondary),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            splashRadius: 16,
+                            tooltip: 'Quitar ruta',
+                            onPressed: _limpiarRuta,
+                          ),
+                        ],
+                      ),
+                    ).animate().fadeIn(duration: 250.ms).slideY(begin: -0.1, end: 0),
                   ],
                 ],
               ),

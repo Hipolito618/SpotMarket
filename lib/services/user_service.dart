@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'connectivity_service.dart';
 import 'local_cache.dart';
@@ -103,6 +104,80 @@ class UserService {
   @visibleForTesting
   static Future<void> Function()? mockSignOut;
 
+  /// Guarda los datos de sesión y perfil en shared_preferences
+  static Future<void> guardarSesionLocal({
+    required String userId,
+    required String email,
+    required String name,
+    int role = 1,
+    bool suspended = false,
+    String avatar = '',
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('sesion_activa', true);
+      await prefs.setString('user_id', userId);
+      await prefs.setString('user_email', email);
+      await prefs.setString('user_name', name);
+      await prefs.setInt('user_role', role);
+      await prefs.setBool('user_suspended', suspended);
+      await prefs.setString('user_avatar', avatar);
+    } catch (e) {
+      debugPrint('Error al guardar sesión local en shared_preferences: $e');
+    }
+  }
+
+  /// Limpia las claves de sesión en shared_preferences al cerrar sesión
+  static Future<void> borrarSesionLocal() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('sesion_activa');
+      await prefs.remove('user_id');
+      await prefs.remove('user_email');
+      await prefs.remove('user_name');
+      await prefs.remove('user_role');
+      await prefs.remove('user_suspended');
+      await prefs.remove('user_avatar');
+    } catch (e) {
+      debugPrint('Error al borrar sesión local en shared_preferences: $e');
+    }
+  }
+
+  /// Lee los datos de sesión y perfil desde shared_preferences cuando no hay conexión
+  static Future<UserProfileData> _obtenerPerfilDesdeCacheOpredeterminado({User? fallbackUser}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedName = prefs.getString('user_name');
+      final cachedEmail = prefs.getString('user_email');
+      final cachedId = prefs.getString('user_id');
+      final cachedRole = prefs.getInt('user_role') ?? 1;
+      final cachedAvatar = prefs.getString('user_avatar');
+
+      if (cachedName != null || cachedEmail != null || cachedId != null) {
+        String rolNombre = 'Vecino';
+        if (cachedRole == 3) {
+          rolNombre = 'Administrador';
+        } else if (cachedRole == 2) {
+          rolNombre = 'Vendedor';
+        }
+
+        return UserProfileData(
+          id: cachedId ?? fallbackUser?.id ?? 'usuario_offline',
+          nombre: cachedName ?? fallbackUser?.userMetadata?['full_name']?.toString() ?? 'Usuario',
+          correo: cachedEmail ?? fallbackUser?.email ?? 'usuario@spotmarket.com',
+          fotoPerfil: (cachedAvatar != null && cachedAvatar.isNotEmpty) ? cachedAvatar : null,
+          rolNombre: rolNombre,
+          reputacion: 5.0,
+          fechaRegistro: DateTime.now(),
+        );
+      }
+    } catch (e) {
+      debugPrint('Error al leer perfil desde shared_preferences: $e');
+    }
+
+    return _defaultProfile;
+  }
+
   /// Obtiene los datos del perfil del usuario autenticado actual desde la tabla 'Usuario'
   static Future<UserProfileData> obtenerPerfil() async {
     if (mockObtenerPerfil != null) {
@@ -111,11 +186,15 @@ class UserService {
 
     if (!SpotService.isSupabaseInitialized) {
       debugPrint('Supabase no inicializado. Retornando perfil predeterminado.');
-      return _defaultProfile;
+      return _obtenerPerfilDesdeCacheOpredeterminado();
     }
 
     final currentUser = client.auth.currentUser;
     if (currentUser == null) {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('sesion_activa') == true) {
+        return _obtenerPerfilDesdeCacheOpredeterminado();
+      }
       debugPrint('No hay usuario autenticado en Supabase. Retornando perfil predeterminado.');
       return _defaultProfile;
     }
@@ -127,12 +206,40 @@ class UserService {
           .eq('clave_usuario', currentUser.id)
           .single();
 
-      return UserProfileData.fromMap(
+      final perfil = UserProfileData.fromMap(
         response,
         defaultEmail: currentUser.email,
       );
+
+      // Respaldo en shared_preferences para modo offline
+      int roleInt = 1;
+      final rolVal = response['clave_rol'] ?? response['Clave_rol'];
+      if (rolVal is num) {
+        roleInt = rolVal.toInt();
+      } else if (perfil.esAdmin) {
+        roleInt = 3;
+      } else if (perfil.esVendedor) {
+        roleInt = 2;
+      }
+
+      await guardarSesionLocal(
+        userId: perfil.id,
+        email: perfil.correo,
+        name: perfil.nombre,
+        role: roleInt,
+        suspended: (response['suspendido'] as bool?) ?? false,
+        avatar: perfil.fotoPerfil ?? '',
+      );
+
+      return perfil;
     } catch (e) {
       debugPrint('Nota al consultar tabla usuario en Supabase: $e');
+      // Si falla por falta de internet (SocketException, ClientException, etc.), leer de shared_preferences
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('sesion_activa') == true || prefs.getString('user_name') != null) {
+        return _obtenerPerfilDesdeCacheOpredeterminado(fallbackUser: currentUser);
+      }
+
       // Fallback a los metadatos de Supabase Auth si la fila aún no existe en la tabla usuario
       final nombre = currentUser.userMetadata?['full_name']?.toString() ??
           currentUser.email?.split('@').first ??
@@ -213,10 +320,26 @@ class UserService {
             spots: await LocalCache.leerSpotsPropios(),
           );
         }
+        final prefs = await SharedPreferences.getInstance();
+        if (prefs.getBool('sesion_activa') == true || prefs.getString('user_name') != null) {
+          final perfilOffline = await _obtenerPerfilDesdeCacheOpredeterminado(fallbackUser: currentUser);
+          final spotsOffline = await LocalCache.leerSpotsPropios();
+          return UserFullProfile(perfil: perfilOffline, spots: spotsOffline);
+        }
       }
     }
 
-    // Sin sesión, en pruebas o sin copia local: comportamiento original.
+    // Sin sesión, en pruebas o sin copia local: verificar shared_preferences antes de defaults
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('sesion_activa') == true) {
+      final perfilOffline = await _obtenerPerfilDesdeCacheOpredeterminado();
+      final spotsOffline = await LocalCache.leerSpotsPropios();
+      return UserFullProfile(
+        perfil: perfilOffline,
+        spots: spotsOffline.isNotEmpty ? spotsOffline : await obtenerSpotsPropios(),
+      );
+    }
+
     final results = await Future.wait([
       obtenerPerfil(),
       obtenerSpotsPropios(),
@@ -259,12 +382,42 @@ class UserService {
   }
 
   static Future<UserProfileData> _consultarPerfil(User usuario) async {
-    final response = await client
-        .from('usuario')
-        .select('*, rol(*)')
-        .eq('clave_usuario', usuario.id)
-        .single();
-    return UserProfileData.fromMap(response, defaultEmail: usuario.email);
+    try {
+      final response = await client
+          .from('usuario')
+          .select('*, rol(*)')
+          .eq('clave_usuario', usuario.id)
+          .single();
+      final perfil = UserProfileData.fromMap(response, defaultEmail: usuario.email);
+
+      int roleInt = 1;
+      final rolVal = response['clave_rol'] ?? response['Clave_rol'];
+      if (rolVal is num) {
+        roleInt = rolVal.toInt();
+      } else if (perfil.esAdmin) {
+        roleInt = 3;
+      } else if (perfil.esVendedor) {
+        roleInt = 2;
+      }
+
+      await guardarSesionLocal(
+        userId: perfil.id,
+        email: perfil.correo,
+        name: perfil.nombre,
+        role: roleInt,
+        suspended: (response['suspendido'] as bool?) ?? false,
+        avatar: perfil.fotoPerfil ?? '',
+      );
+
+      return perfil;
+    } catch (e) {
+      debugPrint('Error en _consultarPerfil (posible falta de internet): $e');
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('sesion_activa') == true || prefs.getString('user_name') != null) {
+        return _obtenerPerfilDesdeCacheOpredeterminado(fallbackUser: usuario);
+      }
+      rethrow;
+    }
   }
 
   static Future<List<Map<String, dynamic>>> _consultarSpotsPropios(
@@ -341,15 +494,18 @@ class UserService {
     }
   }
 
-  /// Cierra la sesión activa en Supabase Auth
+  /// Cierra la sesión activa en Supabase Auth y borra las credenciales en shared_preferences
   static Future<void> cerrarSesion() async {
-    if (mockSignOut != null) {
-      await mockSignOut!();
-      return;
-    }
-
-    if (SpotService.isSupabaseInitialized) {
-      await client.auth.signOut();
+    try {
+      if (mockSignOut != null) {
+        await mockSignOut!();
+      } else if (SpotService.isSupabaseInitialized) {
+        await client.auth.signOut();
+      }
+    } catch (e) {
+      debugPrint('Nota al cerrar sesión en Supabase: $e');
+    } finally {
+      await borrarSesionLocal();
     }
   }
 

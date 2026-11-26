@@ -394,9 +394,15 @@ class _MapScreenState extends State<MapScreen> {
                           Expanded(
                             child: ElevatedButton.icon(
                               onPressed: () {
+                                ScaffoldMessenger.of(context).hideCurrentSnackBar();
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
-                                    content: Text('Navegando a ${_selectedSpot!.title}...'),
+                                    content: const Text('Calculando ruta...'),
+                                    duration: const Duration(seconds: 2),
+                                    behavior: SnackBarBehavior.floating,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
                                   ),
                                 );
                               },
